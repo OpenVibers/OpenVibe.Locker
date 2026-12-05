@@ -218,8 +218,10 @@
         if (!L.state().unlocked) { box.append(make('p', 'Unlock your locker to view saved logins.')); return; }
         const search = ($('#login-search')?.value || '').toLocaleLowerCase();
         for (const item of items) {
-            const data = loginRecords.get(item.id); if (!data || !`${data.site} ${data.username} ${data.notes}`.toLocaleLowerCase().includes(search)) continue;
-            const row = make('article', null, 'item-row login-row'); const url = new URL(data.site);
+            const data = loginRecords.get(item.id); if (!data || !`${data.name || ''} ${data.site} ${data.username} ${data.notes}`.toLocaleLowerCase().includes(search)) continue;
+            // A login without a website (an app, an authenticator entry from Bitwarden or a phone app) shows its name.
+            const row = make('article', null, 'item-row login-row'); let host = data.name || 'Login'; try { if (data.site) host = new URL(data.site).hostname; } catch { /* the name */ }
+            const url = { hostname: host };
             const mark = make('span', url.hostname.replace(/^www\./, '').slice(0, 1).toUpperCase(), 'login-mark'); mark.setAttribute('aria-hidden', 'true');
             const body = make('div', null, 'login-body'); const buttons = make('div', null, 'actions');
             body.append(make('h3', url.hostname), make('p', data.username || 'No username'));
@@ -317,15 +319,11 @@
     }));
     $('#login-import')?.addEventListener('change', (e) => { const input = e.currentTarget; run(input, async () => {
         const file = input.files[0]; if (!file) return;
-        const rows = LockerPasswords.parseCsv(await file.text()); const headers = rows.shift().map((x) => x.toLowerCase());
-        const col = (...names) => headers.findIndex((h) => names.includes(h));
-        const siteCol = col('url', 'login_uri', 'website', 'hostname'), userCol = col('username', 'login_username'), passCol = col('password', 'login_password'), totpCol = col('totp', 'login_totp', 'otpauth', 'one-time password', 'one_time_password'), noteCol = col('notes', 'note', 'extra');
-        if (siteCol < 0 || passCol < 0) throw new Error('CSV needs URL and password columns.');
-        uploadsAllowed(); await L.ensure(); let saved = 0, skipped = 0;
-        for (const row of rows) {
-            const site = LockerPasswords.importOrigin(row[siteCol]);
-            if (!site || !row[passCol]) { skipped++; continue; }
-            const record = { version: 1, site, username: row[userCol] || '', password: row[passCol], totp: row[totpCol] || '', notes: row[noteCol] || '' };
+        // Bitwarden JSON, a CSV from any manager, or authenticator otpauth:// links (passwords.js parseImport).
+        const parsed = LockerPasswords.parseImport(await file.text(), file.name);
+        uploadsAllowed(); await L.ensure(); let saved = 0, skipped = parsed.skipped;
+        for (const r of parsed.records) {
+            const record = { version: 1, name: r.name || '', site: r.site || '', username: r.username || '', password: r.password || '', totp: r.totp || '', notes: r.notes || '' };
             await uploadFile(new File([JSON.stringify(record)], 'login.json', { type: 'application/json' }), { login: true }); saved++;
         }
         notice(`Imported ${saved} encrypted ${saved === 1 ? 'login' : 'logins'}.${skipped ? ` Skipped ${skipped} ${skipped === 1 ? 'row' : 'rows'} without a website address and password.` : ''}`);
