@@ -14,3 +14,6 @@ html[data-theme-mode=dark] .art-caption{color:#aecb9b}html[data-theme-mode=light
 @media(max-width:700px){.login-row{flex-direction:row;flex-wrap:wrap}.login-row .actions{max-width:none;justify-content:flex-start}}
 /* Design rule 201: the intro is one line on a computer, at most two on a phone. */
 @media (max-width: 640px) { .lead { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } }
+
+/* Codes only (12-05): the switch beside the login search. */
+.codes-only{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--lk-border);border-radius:999px;font-weight:700;cursor:pointer;white-space:nowrap}.codes-only input{width:18px;height:18px;accent-color:var(--lk-accent)}
