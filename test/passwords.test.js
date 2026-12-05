@@ -44,3 +44,27 @@ test('import keeps web origins only and adds https:// to a bare host', () => {
     assert.equal(importOrigin('javascript:alert(1)'), null);
     assert.equal(importOrigin(''), null);
 });
+
+// The importer (12-05, the owner's vault moves from Bitwarden first): Bitwarden JSON, CSV, authenticator otpauth links.
+{
+    const assert = require('assert');
+    const P = require('../public/js/passwords.js');
+    const bw = JSON.stringify({ encrypted: false, folders: [], items: [
+        { type: 1, name: 'GitHub', notes: 'n', login: { username: 'OpenVibers', password: 'p1', totp: 'otpauth://totp/GitHub:OpenVibers?secret=JBSWY3DPEHPK3PXP', uris: [{ uri: 'https://github.com/login' }] } },
+        { type: 1, name: 'An app', login: { username: 'me', password: 'p2', uris: [] } },
+        { type: 2, name: 'A note', notes: 'secure note' },
+    ] });
+    const a = P.parseImport(bw, 'bitwarden.json');
+    assert.strictEqual(a.format, 'bitwarden');
+    assert.strictEqual(a.records.length, 2);
+    assert.deepStrictEqual([a.records[0].site, a.records[0].username, a.records[0].name], ['https://github.com', 'OpenVibers', 'GitHub']);
+    assert.ok(a.records[0].totp.startsWith('otpauth://'), 'its authenticator comes along');
+    assert.strictEqual(a.records[1].site, '', 'a login without a website keeps its name');
+    assert.strictEqual(a.skipped, 1, 'a secure note is counted, not imported as a login');
+    assert.throws(() => P.parseImport(JSON.stringify({ encrypted: true, data: 'x' })), /encrypted/);
+    const o = P.parseImport('otpauth://totp/Stripe:alex%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Stripe\nnot a link\n');
+    assert.deepStrictEqual([o.format, o.records.length, o.records[0].name, o.records[0].username, o.skipped], ['otpauth', 1, 'Stripe', 'alex@example.com', 1]);
+    const c = P.parseImport('name,url,username,password\nSite,https://example.com/login,bob,pw\n');
+    assert.deepStrictEqual([c.format, c.records[0].site, c.records[0].username], ['csv', 'https://example.com', 'bob']);
+    console.log('passwords import: Bitwarden JSON, otpauth links and CSV: passed');
+}
