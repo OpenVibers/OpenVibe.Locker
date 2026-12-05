@@ -217,8 +217,10 @@
         const box = $('#items'); if (!box) return; box.replaceChildren();
         if (!L.state().unlocked) { box.append(make('p', 'Unlock your locker to view saved logins.')); return; }
         const search = ($('#login-search')?.value || '').toLocaleLowerCase();
+        // Codes only (12-05): Locker as the authenticator app, every login with a TOTP and nothing else.
+        const codesOnly = !!$('#login-codes-only')?.checked;
         for (const item of items) {
-            const data = loginRecords.get(item.id); if (!data || !`${data.name || ''} ${data.site} ${data.username} ${data.notes}`.toLocaleLowerCase().includes(search)) continue;
+            const data = loginRecords.get(item.id); if (!data || (codesOnly && !data.totp) || !`${data.name || ''} ${data.site} ${data.username} ${data.notes}`.toLocaleLowerCase().includes(search)) continue;
             // A login without a website (an app, an authenticator entry from Bitwarden or a phone app) shows its name.
             const row = make('article', null, 'item-row login-row'); let host = data.name || 'Login'; try { if (data.site) host = new URL(data.site).hostname; } catch { /* the name */ }
             const url = { hostname: host };
@@ -313,6 +315,7 @@
         f.reset(); delete f.dataset.edit; f.querySelector('button.primary').textContent = 'Save encrypted login'; await refresh();
     });
     $('#login-search')?.addEventListener('input', drawLogins);
+    $('#login-codes-only')?.addEventListener('change', drawLogins);
     document.querySelector('#generate-password')?.addEventListener('click', async (e) => run(e.currentTarget, async () => {
         const bytes = crypto.getRandomValues(new Uint8Array(24)); const password = btoa(String.fromCharCode(...bytes)).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' })[c]);
         $('#login-form [name=password]').value = password;
