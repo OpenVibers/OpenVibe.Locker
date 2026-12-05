@@ -56,6 +56,12 @@ async function createApp(options = {}) {
     app.use('/auth', sso.router(express));
     app.use(sso.optionalAuth());
     app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'openvibe-locker', version: require('../package.json').version }));
+    // Readiness in openvibe-shared/ready's shape (12-05: Network's status page had no readiness to check, "unknown"):
+    // the database answers.
+    const ready = require('openvibe-shared/ready').createReadiness({ service: 'locker', checks: [
+        { name: 'db', required: true, check: async () => !!(await db.maybe('SELECT 1 AS ok')) || 'the database did not answer' },
+    ] });
+    app.get('/api/ready', ready.handler);
     app.use('/api', (req, res, next) => {
         res.set({ 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization', 'X-Robots-Tag': 'noindex' });
         if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.headers.authorization) {
