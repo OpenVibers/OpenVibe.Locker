@@ -23,6 +23,6 @@
   "deployed": false,
   "contracts": "openvibe-contracts v0.458.0",
   "sdk": "openvibe-sdk v0.193.0",
-  "shared": "openvibe-shared v4.366.1",
-  "updated": "2026-12-06"
+  "shared": "openvibe-shared v4.370.0",
+  "updated": "2026-12-07"
 }
