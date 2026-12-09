@@ -13,7 +13,7 @@ html[data-theme-mode=dark] .art-caption{color:#aecb9b}html[data-theme-mode=light
 .login-row{justify-content:flex-start;align-items:flex-start}.login-mark{flex:0 0 44px;height:44px;border-radius:10px;display:grid;place-items:center;background:var(--lk-bg);border:1px solid var(--lk-border);font-weight:700;font-size:18px}.login-body{flex:1 1 auto;min-width:0}.login-body h3{margin:0;font-size:17px;overflow-wrap:anywhere}.login-body p{overflow-wrap:anywhere}.login-code{font-variant-numeric:tabular-nums;font-weight:600;color:var(--lk-text)}.login-body progress{width:120px;height:6px;margin-top:6px}.login-row .actions{flex:0 1 auto;justify-content:flex-end;max-width:420px}.login-row .actions button{min-height:40px;padding:8px 14px}
 @media(max-width:700px){.login-row{flex-direction:row;flex-wrap:wrap}.login-row .actions{max-width:none;justify-content:flex-start}}
 /* Design rule 201: the intro is one line on a computer, at most two on a phone. */
-/* Intros are never clamped on a phone: they wrap (design rule never-hide-content; UI notes #274, #153, 12-09). */
+/* Intros are never clamped on a phone: they wrap (design rule never-hide-content; UI notes 274 and 153, 12-09). */
 
 /* Codes only (12-05): the switch beside the login search. */
 .codes-only{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--lk-border);border-radius:999px;font-weight:700;cursor:pointer;white-space:nowrap}.codes-only input{width:18px;height:18px;accent-color:var(--lk-accent)}
