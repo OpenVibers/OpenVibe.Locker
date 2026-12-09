@@ -48,7 +48,7 @@ function createPages({ config }) {
     });
     r.get('/robots.txt', (_req, res) => {
         const base = String(config.baseUrl || 'https://openvibe.locker').replace(/\/+$/, '');
-        res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`User-agent: *\nAllow: /$\nAllow: /docs\nDisallow: /\nSitemap: ${base}/sitemap.xml\n`);
+        res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`# Content signals: you may use this site's content for search, AI answers (ai-input) and AI training.\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\n\nUser-agent: *\nAllow: /$\nAllow: /docs\nDisallow: /\nSitemap: ${base}/sitemap.xml\n`);
     });
     r.get('/docs', (req, res) => page(req, res, 'Locked items on OpenVibe', `<header class="page-heading"><p class="eyebrow">FOR PEOPLE AND AGENTS</p><h1>Locked items<br>on OpenVibe.</h1></header><article class="panel prose"><h2>Three ways in</h2><p>A people lock opens with the keys of the people on its list. A password lock opens with its password. A link lock opens with a key after #. The same Locker envelope works across OpenVibe.</p><h2>Drive and Sends</h2><p>Drive uses people locks. Sends use link locks, expire in 1 hour to 30 days, and can have a download limit. Names, types, true sizes and contents are inside the envelope. Recipients can keep what they open.</p><h2>Lock a file for an @name</h2><p>Use the <a href="https://github.com/OpenVibers/OpenVibe.SDK/blob/main/docs/locker.md">existing Locker SDK</a> and the Network key directory. Include your own key before uploading to Drive, then use the Share API to add the recipient.</p><pre><code>${esc(`const locker = require('openvibe-sdk/locker');
 const { share } = require('openvibe-sdk/share');
