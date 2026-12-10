@@ -16,9 +16,17 @@
         return r.status === 204 ? null : r.json();
     }
     async function run(control, fn) {
+        const hadFocus = document.activeElement === control;
         control.disabled = true; notice('');
         try { await fn(); } catch (e) { if (e.name !== 'AbortError') notice(e.message, true); }
-        finally { control.disabled = false; }
+        finally {
+            control.disabled = false;
+            // The control was disabled while its sheet was open, so the sheet's close could not give focus back to it
+            // (12-09, UI note #419, Codex's keyboard walk: Enter on Unlock locker, then Escape, left focus on the page and
+            // the next Tab at the brand). Give it back here, if it had it and nothing else has taken it.
+            const now = document.activeElement;
+            if (hadFocus && (!now || now === document.body) && control.isConnected) control.focus({ preventScroll: true });
+        }
     }
     function signedIn() { if (!me) throw new Error('Sign in to OpenVibe to use your locker.'); }
     function uploadsAllowed() { signedIn(); if (!me.eligible) throw new Error(me.reason); }
