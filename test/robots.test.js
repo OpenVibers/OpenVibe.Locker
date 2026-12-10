@@ -1,0 +1,28 @@
+'use strict';
+// robots.txt answers from the route, through the whole app (12-10: a public/robots.txt left from before the route was
+// served first by express.static, so production never sent the content signals Connect, Directory and the rest send,
+// and kept an older rule list). The signals, the home and the docs allowed, the private rest refused, the sitemap.
+//   node test/robots.test.js
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { boot } = require('./helpers');
+
+(async () => {
+    assert.ok(!fs.existsSync(path.join(__dirname, '..', 'public', 'robots.txt')), 'no static file shadows the route');
+    const ctx = await boot();
+    try {
+        const r = await fetch(`${ctx.base}/robots.txt`);
+        const text = await r.text();
+        assert.strictEqual(r.status, 200);
+        assert.match(r.headers.get('content-type') || '', /text\/plain/);
+        assert.match(text, /^Content-Signal: search=yes, ai-input=yes, ai-train=yes$/m, 'the content signals');
+        assert.match(text, /^Allow: \/\$$/m, 'the home');
+        assert.match(text, /^Allow: \/docs$/m, 'the docs');
+        assert.match(text, /^Disallow: \/$/m, 'everything private stays out');
+        assert.match(text, /^Sitemap: .+\/sitemap\.xml$/m, 'the sitemap');
+        console.log('robots: the route answers through the whole app, with the content signals: passed');
+    } finally {
+        await ctx.close();
+    }
+})().catch((e) => { console.error(e); process.exit(1); });
