@@ -7,6 +7,26 @@
     const notice = (message, bad = false) => { $('#notice').textContent = message || ''; $('#notice').classList.toggle('error', bad); };
     const progress = (message) => { if ($('#progress')) $('#progress').textContent = message; };
     const size = (bytes) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MiB` : `${Math.ceil(bytes / 1024)} KiB`;
+    // Copy on every browser (12-11, the owner: "any other browser compatibility issues"). openvibe-shared's OVCompat when
+    // the navbar has loaded it, else the Clipboard API, else a plain answer: an app's built-in browser or an older WebView
+    // has no Clipboard API, and the bare call threw. A code is worked out after the tap, and Safari refuses a copy that
+    // comes after an await: a ClipboardItem given the pending code keeps the copy inside the tap.
+    const copyText = async (text) => {
+        if (window.OVCompat) { if (!(await window.OVCompat.copy(text))) throw new Error('This browser did not let the page copy. Select it and copy it by hand.'); return; }
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') { await navigator.clipboard.writeText(text); return; }
+        throw new Error('This browser cannot copy from a page. Select it and copy it by hand.');
+    };
+    const copyPending = async (pending) => {
+        if (typeof window.ClipboardItem === 'function' && navigator.clipboard && typeof navigator.clipboard.write === 'function') {
+            try {
+                await navigator.clipboard.write([new window.ClipboardItem({ 'text/plain': Promise.resolve(pending).then((t) => new Blob([String(t)], { type: 'text/plain' })) })]);
+                return;
+            } catch { /* an older ClipboardItem without promises: the plain way below */ }
+        }
+        await copyText(await pending);
+    };
+    // Clear what was copied after 30 s, where the browser lets a page write the clipboard.
+    const clearSoon = () => setTimeout(() => { if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') navigator.clipboard.writeText('').catch(() => {}); }, 30000);
     const action = (text, fn) => { const b = make('button', text); b.type = 'button'; b.addEventListener('click', () => run(b, fn)); return b; };
     let me = null, items = [], currentFolder = new URL(location.href).searchParams.get('folder') || '', fileInfo;
     const names = new Map();
@@ -237,12 +257,12 @@
             body.append(make('h3', url.hostname), make('p', data.username || 'No username'));
             row.append(mark, body, buttons);
             buttons.append(action('Edit', async () => { const form = $('#login-form'); for (const key of ['site', 'username', 'password', 'totp', 'notes']) form.elements[key].value = key === 'site' ? data.site : data[key] || ''; form.dataset.edit = item.id; form.querySelector('button.primary').textContent = 'Update encrypted login'; form.scrollIntoView({ behavior: 'smooth', block: 'center' }); }));
-            buttons.append(action('Copy password', async () => { await navigator.clipboard.writeText(data.password); notice('Password copied.'); setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), 30000); }));
+            buttons.append(action('Copy password', async () => { await copyText(data.password); notice('Password copied.'); clearSoon(); }));
             if (data.totp) {
                 let period = 30; try { period = LockerPasswords.totpParams(data.totp).period; } catch { /* shown as invalid below */ }
                 const timer = make('p', 'Code · …', 'login-code'); timer.dataset.totp = data.totp; timer.dataset.period = period; body.append(timer);
                 const bar = make('progress'); bar.max = period; bar.value = period - Math.floor(Date.now() / 1000) % period; bar.setAttribute('aria-label', 'Seconds until the next code'); body.append(bar);
-                buttons.append(action('Copy code', async () => { await navigator.clipboard.writeText(await LockerPasswords.totp(data.totp)); notice('Code copied.'); setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), 30000); }));
+                buttons.append(action('Copy code', async () => { await copyPending(LockerPasswords.totp(data.totp)); notice('Code copied.'); clearSoon(); }));
             }
             buttons.append(action('Check breach', async () => {
                 if (!window.confirm('Send only the first five characters of this password’s SHA-1 hash to Have I Been Pwned?')) return;
