@@ -39,6 +39,8 @@ html[data-theme-mode=dark] .art-caption{color:#aecb9b}html[data-theme-mode=light
 .vault-row>.login-mark{grid-area:mark}
 .vault-row>.login-body{grid-area:body;min-width:0}
 .vault-row .login-body h3,.vault-row .login-body p{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A name wraps to two lines instead of two different logins both reading "Locker QA impo…" (12-12, UI note 614). */
+.vault-row .login-body h3{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .vault-row .login-body p{color:var(--lk-muted);font-size:14px}
 .vault-row .login-code{color:var(--lk-text);font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em}
 .vault .vault-quick{grid-area:quick;min-height:40px;padding:0 14px;border-radius:999px;font-size:13.5px;gap:6px;white-space:nowrap}
