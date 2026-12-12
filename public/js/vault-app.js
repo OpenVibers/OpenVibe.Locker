@@ -1,0 +1,471 @@
+/* OpenVibe.Locker — the password vault on /passwords (plan §11 step 1c), on vault-core.js (Bitwarden's key scheme).
+   Make it once with a vault password; unlock it on each device; every login, note and code is encrypted here before it
+   is saved, and the vault key lives only in this tab's memory (locked again after 15 minutes without a touch).
+   Logins saved before the vault (Locker envelopes) move in with one button, then leave the old list. */
+(function () {
+    'use strict';
+    const V = window.OVVault, P = window.LockerPasswords || {};
+    const mount = document.getElementById('vault');
+    if (!mount || !V || !window.crypto || !crypto.subtle) return;
+    const L = window.OVLocker;
+    const st = { vault: null, key: null, items: [], folders: [], filter: 'all', search: '', editing: null, salt: '', old: [], lockTimer: 0 };
+
+    // ── small helpers ────────────────────────────────────────────────────────
+    function el(tag, cls, text, attrs) {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text != null) n.textContent = text;
+        if (attrs) for (const k of Object.keys(attrs)) { if (attrs[k] === false || attrs[k] == null) continue; n.setAttribute(k, attrs[k] === true ? '' : attrs[k]); }
+        return n;
+    }
+    async function api(url, opts = {}) {
+        const headers = { Accept: 'application/json', 'X-Requested-With': 'locker' };
+        if (opts.json !== undefined) headers['Content-Type'] = 'application/json';
+        const r = await fetch(url, { method: opts.method || 'GET', credentials: 'same-origin', headers, body: opts.json === undefined ? undefined : JSON.stringify(opts.json) });
+        const text = await r.text();
+        let body = null; try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+        if (!r.ok) { const e = new Error((body && body.detail) || 'Locker could not do that just now. Try again.'); e.status = r.status; e.code = body && body.code; e.body = body; throw e; }
+        return body;
+    }
+    function say(text, bad) {
+        const n = document.getElementById('notice');
+        if (!n) return;
+        n.textContent = text; n.classList.toggle('error', !!bad);
+        clearTimeout(say.t); say.t = setTimeout(() => { if (n.textContent === text) n.textContent = ''; }, bad ? 9000 : 3500);
+    }
+    function score(pw) {
+        // The kit's words (ov-locker.js): four words, or 16 characters or more, is good.
+        const s = String(pw || '');
+        const words = s.trim().split(/\s+/).filter((w) => w.length >= 3).length;
+        const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9\s]/].filter((r) => r.test(s)).length;
+        let n = s.length >= 20 || words >= 5 ? 4 : s.length >= 16 || words >= 4 ? 3 : s.length >= 12 && kinds >= 3 ? 3 : s.length >= 10 ? 2 : s.length >= 6 ? 1 : 0;
+        if (/^(.)\1+$/.test(s) || /^(password|123456|qwerty)/i.test(s)) n = Math.min(n, 1);
+        return { n, words: ['', 'Too easy to guess', 'Getting there', 'Good', 'Strong'][n] || '' };
+    }
+    function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } }
+    function generate() {
+        const bytes = crypto.getRandomValues(new Uint8Array(18));
+        return btoa(String.fromCharCode(...bytes)).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' })[c]);
+    }
+    async function copy(text, what) {
+        try { await navigator.clipboard.writeText(text); say(`${what} copied.`); } catch { say(`Could not copy the ${what.toLowerCase()} here.`, true); }
+    }
+    function field(label, input, hint) {
+        const wrap = el('label', 'ovl-field vault-field');
+        wrap.append(el('span', 'ovl-label', label));
+        const row = el('span', 'ovl-inputrow');
+        row.append(input);
+        wrap.append(row);
+        if (hint) wrap.append(el('span', 'ovl-hint', hint));
+        return { wrap, row, input };
+    }
+    function secretInput(attrs) {
+        const input = el('input', 'ovl-input', null, Object.assign({ type: 'password', spellcheck: 'false', autocapitalize: 'off' }, attrs));
+        return input;
+    }
+    function showToggle(row, input) {
+        const b = el('button', 'ovl-iconbtn is-small', 'Show', { type: 'button', 'aria-pressed': 'false', 'aria-label': 'Show the password' });
+        b.addEventListener('click', () => { const on = input.type === 'password'; input.type = on ? 'text' : 'password'; b.textContent = on ? 'Hide' : 'Show'; b.setAttribute('aria-pressed', String(on)); });
+        row.append(b);
+        return b;
+    }
+    function busy(button, text) {
+        const was = button.textContent;
+        button.disabled = true; button.textContent = text;
+        return () => { button.disabled = false; button.textContent = was; };
+    }
+
+    // ── the key: never stored, forgotten after 15 minutes without a touch ─────
+    function lock(why) {
+        if (st.key) st.key.fill(0);
+        st.key = null; st.items = []; st.folders = []; st.editing = null;
+        draw();
+        if (why) say(why);
+    }
+    function touch() {
+        clearTimeout(st.lockTimer);
+        if (st.key) st.lockTimer = setTimeout(() => lock('Your vault locked itself after 15 minutes without a touch.'), 15 * 60 * 1000);
+    }
+    for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, touch, { passive: true });
+
+    async function decryptAll(sync) {
+        const items = [];
+        for (const it of sync.items) {
+            let data = null;
+            try { data = JSON.parse(await V.decryptText(it.data, st.key)); } catch { data = { name: 'An item this device could not open', broken: true }; }
+            items.push({ row: it, data });
+        }
+        const folders = [];
+        for (const f of sync.folders) { let name = ''; try { name = await V.decryptText(f.name, st.key); } catch { name = 'A folder'; } folders.push({ row: f, name }); }
+        st.items = items; st.folders = folders;
+    }
+    async function sync() {
+        const s = await api('/api/v1/vault/sync');
+        await decryptAll(s);
+        draw();
+    }
+
+    // ── drawing ──────────────────────────────────────────────────────────────
+    function draw() {
+        mount.replaceChildren();
+        if (st.vault === undefined) { mount.append(el('p', 'vault-wait', 'Opening your vault…')); return; }
+        if (!st.vault) return drawMake();
+        if (!st.key) return drawUnlock();
+        drawOpen();
+    }
+
+    function drawMake() {
+        const card = el('div', 'ovl-card vault-card');
+        card.append(el('h2', 'ovl-cardtitle', 'Make your vault'),
+            el('p', 'ovl-lead', 'One password opens every login, note and code you keep here, on any device. It never leaves this device: OpenVibe cannot see it, and cannot reset it, so keep it somewhere safe.'));
+        const form = el('form', 'ovl-form', null, { novalidate: true });
+        const a = field('Vault password', secretInput({ autocomplete: 'new-password', name: 'vault-password' }), 'Four or more words you will remember. Not one you use anywhere else.');
+        showToggle(a.row, a.input);
+        const meter = el('span', 'ovl-meter', null, { 'data-score': '0', 'aria-live': 'polite' });
+        meter.append(el('span', 'ovl-meterbar'), el('span', 'ovl-meterwords'));
+        a.wrap.append(meter);
+        const b = field('The same again', secretInput({ autocomplete: 'new-password', name: 'vault-password-again' }));
+        const msg = el('p', 'ovl-msg', null, { 'aria-live': 'polite' });
+        const go = el('button', 'ovl-btn is-primary', 'Make my vault', { type: 'submit' });
+        a.input.addEventListener('input', () => { const s = score(a.input.value); meter.dataset.score = String(s.n); meter.lastChild.textContent = s.words; });
+        form.append(a.wrap, b.wrap, msg, go);
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            msg.classList.remove('is-bad'); msg.textContent = '';
+            if (score(a.input.value).n < 3) { msg.textContent = 'Make it longer: four words, or 16 characters or more.'; msg.classList.add('is-bad'); return; }
+            if (a.input.value !== b.input.value) { msg.textContent = 'The two do not match.'; msg.classList.add('is-bad'); return; }
+            const done = busy(go, 'Locking it with your password…');
+            try {
+                const iterations = V.DEFAULT_ITERATIONS;
+                const mk = await V.makeMasterKey(a.input.value, st.salt, { iterations });
+                const uk = V.makeUserKey();
+                const out = await api('/api/v1/vault', { method: 'POST', json: { salt: st.salt, kdf: { type: 'pbkdf2-sha256', iterations }, protected_key: await V.protectUserKey(uk, mk), auth_hash: await V.authHash(mk, a.input.value) } });
+                mk.fill(0);
+                st.vault = out.vault; st.key = uk; touch();
+                await sync();
+                say('Your vault is ready.');
+            } catch (err) { done(); msg.textContent = err.message; msg.classList.add('is-bad'); }
+        });
+        card.append(form);
+        mount.append(card);
+        a.input.focus({ preventScroll: true });
+    }
+
+    function drawUnlock() {
+        const card = el('div', 'ovl-card vault-card');
+        card.append(el('h2', 'ovl-cardtitle', 'Unlock your vault'), el('p', 'ovl-lead', 'Your vault password opens it on this device. It stays here.'));
+        const form = el('form', 'ovl-form', null, { novalidate: true });
+        // A hidden username field lets the browser's own password manager tell vaults apart.
+        const user = el('input', null, null, { type: 'text', name: 'username', autocomplete: 'username', value: st.salt, hidden: true, tabindex: '-1', 'aria-hidden': 'true' });
+        const a = field('Vault password', secretInput({ autocomplete: 'current-password', name: 'vault-password' }));
+        showToggle(a.row, a.input);
+        const msg = el('p', 'ovl-msg', null, { 'aria-live': 'polite' });
+        const go = el('button', 'ovl-btn is-primary', 'Unlock', { type: 'submit' });
+        form.append(user, a.wrap, msg, go);
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            msg.classList.remove('is-bad'); msg.textContent = '';
+            if (!a.input.value) { msg.textContent = 'Type your vault password.'; msg.classList.add('is-bad'); return; }
+            const done = busy(go, 'Unlocking…');
+            try {
+                st.key = await V.unlock(a.input.value, st.vault.salt, st.vault.kdf, st.vault.protected_key);
+                touch();
+                await sync();
+            } catch (err) {
+                done();
+                msg.textContent = err.code === 'vault.wrong_password' ? 'That is not your vault password.' : err.message;
+                msg.classList.add('is-bad'); a.input.select();
+            }
+        });
+        card.append(form);
+        mount.append(card);
+        a.input.focus({ preventScroll: true });
+    }
+
+    const KINDS = [['all', 'All'], ['login', 'Logins'], ['codes', 'Codes'], ['note', 'Notes'], ['trash', 'Trash']];
+    function shown() {
+        const q = st.search.trim().toLocaleLowerCase();
+        return st.items.filter((it) => {
+            const trashed = !!it.row.deleted_at;
+            if (st.filter === 'trash' ? !trashed : trashed) return false;
+            if (st.filter === 'login' && it.row.type !== 'login') return false;
+            if (st.filter === 'note' && it.row.type !== 'note') return false;
+            if (st.filter === 'codes' && !it.data.totp) return false;
+            if (!q) return true;
+            const d = it.data;
+            return [d.name, d.username, (d.uris || []).join(' '), d.notes].join(' ').toLocaleLowerCase().includes(q);
+        }).sort((x, y) => String(x.data.name || hostOf((x.data.uris || [])[0]) || '').localeCompare(String(y.data.name || hostOf((y.data.uris || [])[0]) || '')));
+    }
+    function countOf(kind) {
+        return st.items.filter((it) => (kind === 'trash' ? !!it.row.deleted_at : !it.row.deleted_at) && (kind === 'all' || kind === 'trash' || (kind === 'codes' ? !!it.data.totp : it.row.type === kind))).length;
+    }
+
+    function drawOpen() {
+        const bar = el('div', 'vault-bar');
+        const search = el('input', 'vault-search', null, { type: 'search', placeholder: 'Search your vault', 'aria-label': 'Search your vault', value: st.search, autocomplete: 'off' });
+        search.addEventListener('input', () => { st.search = search.value; drawList(list); });
+        const add = el('button', 'ovl-btn is-primary vault-add', 'Add', { type: 'button' });
+        add.addEventListener('click', () => { st.editing = { type: 'login', data: {} }; drawEditor(editor); editor.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+        const lockBtn = el('button', 'ovl-btn is-quiet', 'Lock', { type: 'button' });
+        lockBtn.addEventListener('click', () => lock('Your vault is locked.'));
+        // Import: a Bitwarden JSON export, a CSV from any password manager, or authenticator otpauth:// links.
+        const file = el('input', null, null, { type: 'file', accept: '.json,.csv,.txt,application/json,text/csv,text/plain', hidden: true, 'data-ov-native': '' });
+        const imp = el('button', 'ovl-btn is-quiet', 'Import', { type: 'button', title: 'A Bitwarden JSON export, a CSV from any password manager, or authenticator otpauth:// links' });
+        imp.addEventListener('click', () => file.click());
+        file.addEventListener('change', async () => {
+            const f = file.files && file.files[0];
+            file.value = '';
+            if (!f || !P.parseImport) return;
+            const done = busy(imp, 'Reading…');
+            try {
+                const parsed = P.parseImport(await f.text(), f.name);
+                let n = 0;
+                for (const r of parsed.records) {
+                    imp.textContent = `Saving ${++n} of ${parsed.records.length}…`;
+                    const record = { v: 1, name: r.name || '', uris: r.site ? [r.site] : [], username: r.username || '', password: r.password || '', totp: r.totp || '', notes: r.notes || '' };
+                    await api('/api/v1/vault/items', { method: 'POST', json: { type: 'login', data: await V.encrypt(JSON.stringify(record), st.key) } });
+                }
+                await sync();
+                say(`Imported ${n} from ${parsed.format === 'bitwarden' ? 'Bitwarden' : parsed.format === 'otpauth' ? 'your authenticator' : 'the file'}${parsed.skipped ? `; ${parsed.skipped} skipped` : ''}.`);
+            } catch (err) { done(); say(err.message, true); }
+        });
+        bar.append(search, add, imp, lockBtn, file);
+        const chips = el('div', 'vault-chips', null, { role: 'tablist', 'aria-label': 'Show' });
+        for (const [k, label] of KINDS) {
+            const n = countOf(k);
+            if (k !== 'all' && k !== st.filter && !n) continue;
+            const c = el('button', 'vault-chip', null, { type: 'button', role: 'tab', 'aria-selected': String(st.filter === k) });
+            c.append(el('span', null, label), el('span', 'vault-chip-n', String(n)));
+            c.addEventListener('click', () => { st.filter = k; draw(); });
+            chips.append(c);
+        }
+        const editor = el('div', 'vault-editor');
+        const list = el('div', 'vault-list', null, { 'aria-live': 'polite' });
+        mount.append(bar, chips, editor, list);
+        if (st.editing) drawEditor(editor);
+        drawList(list);
+        drawOld();
+    }
+
+    function drawList(list) {
+        list.replaceChildren();
+        const items = shown();
+        if (!items.length) {
+            const empty = !st.items.some((it) => !it.row.deleted_at);
+            list.append(el('p', 'empty', st.filter === 'trash' ? 'The trash is empty. Things you delete wait here 30 days.' : st.search ? 'Nothing matches that.' : empty ? 'Nothing here yet. Add your first login, or move your older ones in below.' : 'Nothing of this kind yet.'));
+            return;
+        }
+        for (const it of items) list.append(row(it));
+    }
+
+    function row(it) {
+        const d = it.data, type = it.row.type;
+        const site = (d.uris || [])[0] || '';
+        const host = hostOf(site);
+        const title = d.name || host || (type === 'note' ? 'A note' : 'A login');
+        const r = el('article', 'vault-row');
+        const mark = el('span', 'login-mark', (title || '?').slice(0, 1).toUpperCase(), { 'aria-hidden': 'true' });
+        const body = el('div', 'login-body');
+        body.append(el('h3', null, title));
+        if (type === 'login') body.append(el('p', null, d.username || (host && d.name ? host : 'No username')));
+        else body.append(el('p', null, 'Note'));
+        if (d.totp && !it.row.deleted_at) {
+            const code = el('p', 'login-code', 'Code · …', { 'data-totp': d.totp });
+            body.append(code);
+            tick(code);
+        }
+        // The one thing people come for sits beside the name; the rest is one compact row under it.
+        const acts = el('div', 'vault-acts');
+        let quick = null;
+        const act = (label, fn, cls) => {
+            const b = el('button', cls === 'primary' ? 'vault-quick primary' : cls || null, label, { type: 'button' });
+            b.addEventListener('click', () => fn(b));
+            if (cls === 'primary' && !quick) quick = b; else acts.append(b);
+            return b;
+        };
+        if (it.row.deleted_at) {
+            act('Restore', async (b) => { const done = busy(b, 'Restoring…'); try { await api(`/api/v1/vault/items/${it.row.id}/restore`, { method: 'POST' }); await sync(); say('Restored.'); } catch (e) { done(); say(e.message, true); } }, 'primary');
+            act('Delete forever', async (b) => {
+                if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Delete it for good?'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'Delete forever'; }, 4000); return; }
+                const done = busy(b, 'Deleting…');
+                try { await api(`/api/v1/vault/items/${it.row.id}?forever=1`, { method: 'DELETE' }); await sync(); say('Deleted for good.'); } catch (e) { done(); say(e.message, true); }
+            });
+        } else {
+            if (type === 'login' && d.username) act('Copy username', () => copy(d.username, 'Username'));
+            if (type === 'login' && d.password) act('Copy password', () => copy(d.password, 'Password'), 'primary');
+            if (d.totp) act('Copy code', async () => { const c = await codeOf(d.totp); if (c) copy(c.code, 'Code'); else say('This two-factor secret is not valid.', true); });
+            if (type === 'note' && d.notes) act('Copy note', () => copy(d.notes, 'Note'), 'primary');
+            if (site && host) { const a = el('a', 'button', 'Open', { href: site, target: '_blank', rel: 'noopener noreferrer' }); acts.append(a); }
+            act('Edit', () => { st.editing = { id: it.row.id, revision: it.row.revision, type, data: Object.assign({}, d) }; draw(); const ed = mount.querySelector('.vault-editor'); if (ed) ed.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+        }
+        r.append(mark, body);
+        if (quick) r.append(quick);
+        if (acts.children.length) r.append(acts);
+        return r;
+    }
+
+    /** The current code and the seconds it has left, or null for a secret that is not valid. */
+    async function codeOf(secret) {
+        if (!P.totp || !P.totpParams) return null;
+        try {
+            const period = P.totpParams(secret).period || 30;
+            return { code: await P.totp(secret), seconds: period - (Math.floor(Date.now() / 1000) % period) };
+        } catch { return null; }
+    }
+    async function tick(node) {
+        if (!node.isConnected && node.dataset.started) return;
+        node.dataset.started = '1';
+        const c = await codeOf(node.dataset.totp);
+        node.textContent = c ? `Code · ${c.code.replace(/^(\d{3})(\d{3})$/, '$1 $2')} · ${c.seconds}s` : 'Code · this two-factor secret is not valid';
+    }
+    setInterval(() => { if (st.key) mount.querySelectorAll('.login-code').forEach((n) => tick(n)); }, 1000);
+
+    function drawEditor(box) {
+        box.replaceChildren();
+        const ed = st.editing;
+        if (!ed) return;
+        const form = el('form', 'panel vault-form', null, { novalidate: true });
+        form.append(el('h2', null, ed.id ? 'Edit' : 'Add to your vault'));
+        if (!ed.id) {
+            const kinds = el('div', 'vault-chips', null, { role: 'radiogroup', 'aria-label': 'Kind' });
+            for (const [k, label] of [['login', 'Login'], ['note', 'Note']]) {
+                const c = el('button', 'vault-chip', label, { type: 'button', role: 'radio', 'aria-checked': String(ed.type === k) });
+                c.addEventListener('click', () => { ed.type = k; drawEditor(box); });
+                kinds.append(c);
+            }
+            form.append(kinds);
+        }
+        const d = ed.data;
+        const name = field('Name', el('input', 'ovl-input', null, { name: 'name', value: d.name || '', autocomplete: 'off', placeholder: ed.type === 'note' ? 'Wi-Fi at home' : 'Example' }));
+        form.append(name.wrap);
+        let site, user, pass, totp;
+        if (ed.type === 'login') {
+            site = field('Website', el('input', 'ovl-input', null, { name: 'site', type: 'url', inputmode: 'url', value: (d.uris || [])[0] || '', placeholder: 'https://example.com', autocomplete: 'off' }));
+            user = field('Username or email', el('input', 'ovl-input', null, { name: 'username', value: d.username || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
+            pass = field('Password', secretInput({ name: 'password', autocomplete: 'new-password', value: d.password || '' }));
+            showToggle(pass.row, pass.input);
+            const gen = el('button', 'ovl-iconbtn is-small', 'New', { type: 'button', 'aria-label': 'Make a new strong password' });
+            gen.addEventListener('click', () => { pass.input.value = generate(); pass.input.type = 'text'; });
+            pass.row.append(gen);
+            totp = field('Two-factor secret', el('input', 'ovl-input', null, { name: 'totp', value: d.totp || '', autocomplete: 'off', spellcheck: 'false', placeholder: 'Optional: a secret or an otpauth:// link' }), 'Locker shows the six-digit codes, so it can be your authenticator.');
+            form.append(site.wrap, user.wrap, pass.wrap, totp.wrap);
+        }
+        const notes = el('textarea', 'ovl-input', null, { name: 'notes', rows: ed.type === 'note' ? '6' : '3' });
+        notes.value = d.notes || '';
+        form.append(field(ed.type === 'note' ? 'Note' : 'Notes', notes).wrap);
+        const msg = el('p', 'ovl-msg', null, { 'aria-live': 'polite' });
+        const acts = el('div', 'actions');
+        const save = el('button', 'primary', 'Save', { type: 'submit' });
+        const cancel = el('button', null, 'Cancel', { type: 'button' });
+        cancel.addEventListener('click', () => { st.editing = null; draw(); });
+        acts.append(save, cancel);
+        if (ed.id) {
+            const trash = el('button', 'vault-trash', 'Move to trash', { type: 'button' });
+            trash.addEventListener('click', async () => {
+                const done = busy(trash, 'Moving…');
+                try { await api(`/api/v1/vault/items/${ed.id}`, { method: 'DELETE' }); st.editing = null; await sync(); say('In the trash for 30 days.'); } catch (e) { done(); say(e.message, true); }
+            });
+            acts.append(trash);
+        }
+        form.append(msg, acts);
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            msg.textContent = ''; msg.classList.remove('is-bad');
+            const record = { v: 1, name: name.input.value.trim(), notes: notes.value };
+            if (ed.type === 'login') {
+                let uri = site.input.value.trim();
+                if (uri && !/^[a-z][a-z0-9+.-]*:/i.test(uri)) uri = 'https://' + uri;
+                if (uri && !hostOf(uri)) { msg.textContent = 'That website address does not look right.'; msg.classList.add('is-bad'); return; }
+                Object.assign(record, { uris: uri ? [uri] : [], username: user.input.value.trim(), password: pass.input.value, totp: totp.input.value.trim() });
+                if (!record.name && !uri) { msg.textContent = 'Give it a name or a website.'; msg.classList.add('is-bad'); return; }
+            } else if (!record.name && !record.notes.trim()) { msg.textContent = 'Write something first.'; msg.classList.add('is-bad'); return; }
+            const done = busy(save, 'Saving…');
+            try {
+                const data = await V.encrypt(JSON.stringify(record), st.key);
+                if (ed.id) await api(`/api/v1/vault/items/${ed.id}`, { method: 'PUT', json: { data, revision: ed.revision } });
+                else await api('/api/v1/vault/items', { method: 'POST', json: { type: ed.type, data } });
+                st.editing = null;
+                await sync();
+                say('Saved.');
+            } catch (err) {
+                done();
+                if (err.code === 'vault.item.stale' && err.body && err.body.item) {
+                    // Changed on another device: show the newer copy to edit from.
+                    try { ed.data = JSON.parse(await V.decryptText(err.body.item.data, st.key)); ed.revision = err.body.item.revision; } catch { /* keep */ }
+                    drawEditor(box);
+                    say('This changed on another device. Here is the newer copy; make your change again.', true);
+                    return;
+                }
+                msg.textContent = err.message; msg.classList.add('is-bad');
+            }
+        });
+        box.append(form);
+        name.input.focus({ preventScroll: true });
+    }
+
+    // ── logins saved before the vault ────────────────────────────────────────
+    async function loadOld() {
+        try {
+            let out = await api('/api/v1/files'), all = out.items || [], cursor = out.next_cursor;
+            while (cursor && (out.items || []).length === 100) { out = await api(`/api/v1/files?before=${encodeURIComponent(cursor)}`); all = all.concat(out.items || []); cursor = out.next_cursor; }
+            st.old = all.filter((i) => i.kind === 'login');
+        } catch { st.old = []; }
+    }
+    async function readOld(id) {
+        const r = await fetch(`/api/v1/files/${id}/content`, { credentials: 'same-origin' });
+        if (!r.ok) throw new Error('An older login could not be opened.');
+        const opened = await window.LockerPayload.unpack(await L.openStream(r.body));
+        const data = JSON.parse(new TextDecoder().decode(await new Response(opened.stream).arrayBuffer()));
+        if (!data || typeof data.password !== 'string') throw new Error('An older login has contents Locker does not know.');
+        return data;
+    }
+    function drawOld() {
+        if (!st.old.length || !L) return;
+        const box = el('section', 'panel vault-old');
+        box.append(el('h2', null, `Move your ${st.old.length} older login${st.old.length === 1 ? '' : 's'} in`),
+            el('p', null, 'They were saved before the vault, locked with your Locker keys. Moving them opens each one here, saves it into your vault, then removes the old copy.'));
+        const go = el('button', 'primary', 'Move them in', { type: 'button' });
+        const status = el('p', 'vault-old-status', null, { role: 'status' });
+        go.addEventListener('click', async () => {
+            const done = busy(go, 'Unlocking your Locker keys…');
+            try {
+                await L.ensure();
+                const moved = [];
+                for (const [i, item] of st.old.entries()) {
+                    go.textContent = `Moving ${i + 1} of ${st.old.length}…`;
+                    const d = await readOld(item.id);
+                    const record = { v: 1, name: d.name || '', uris: d.site ? [d.site] : [], username: d.username || '', password: d.password || '', totp: d.totp || '', notes: d.notes || '' };
+                    await api('/api/v1/vault/items', { method: 'POST', json: { type: 'login', data: await V.encrypt(JSON.stringify(record), st.key) } });
+                    moved.push(item.id);
+                }
+                // Only once every one is safely in the vault do the old copies go.
+                for (const id of moved) await api(`/api/v1/files/${id}`, { method: 'DELETE' }).catch(() => {});
+                st.old = [];
+                await sync();
+                say(`Moved ${moved.length} login${moved.length === 1 ? '' : 's'} into your vault.`);
+            } catch (err) { done(); status.textContent = err.message; }
+        });
+        box.append(go, status);
+        mount.append(box);
+    }
+
+    // ── start ────────────────────────────────────────────────────────────────
+    (async function start() {
+        st.vault = undefined; draw();
+        try {
+            const [who, me, v] = await Promise.all([
+                fetch('/auth/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+                api('/api/v1/me').catch(() => null),
+                api('/api/v1/vault'),
+            ]);
+            const u = who && who.user;
+            const name = u && (u.username || u.preferred_username);
+            st.salt = String(name ? `${name}@openvibe.network` : `${(me && me.subject) || 'you'}@openvibe.network`).toLowerCase();
+            st.vault = v.vault;
+            await loadOld();
+            draw();
+        } catch (err) {
+            mount.replaceChildren(el('p', 'warning', err.status === 401 ? 'Sign in to open your vault.' : err.message));
+        }
+    })();
+})();

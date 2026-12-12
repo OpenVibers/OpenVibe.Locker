@@ -106,23 +106,42 @@ const { boot, SUBJECT, OTHER, locker } = require('./helpers');
         const sharedBytes = new Uint8Array(await (await t.request('GET', `/api/v1/files/${items[0].id}/content`, { user: OTHER })).arrayBuffer());
         assert.ok(Buffer.from(await locker.open(sharedBytes, { person: t.people.get(OTHER) })).includes(content));
         console.log('Browser sharing passed.');
+        // The password vault (12-12): an older login (an envelope locked to this person's keys, as Passwords saved them
+        // before the vault) waits to move in; the vault is made with its own password, the older login moves in and its old
+        // copy goes, a new login with a two-factor code is saved, and the database holds only ciphertext.
+        const LockerPayload = require('../public/js/payload.js');
+        const oldRecord = JSON.stringify({ version: 1, site: 'https://older.example', username: 'bob@older.example', password: 'older-browser-password', totp: '', notes: '' });
+        const packed = new Uint8Array(await new Response(LockerPayload.pack({ name: 'login.json', type: 'application/json', size: oldRecord.length }, new Blob([oldRecord]).stream())).arrayBuffer());
+        const oldSealed = await t.envelope(packed);
+        assert.equal((await t.request('POST', '/api/v1/files?kind=login', { body: oldSealed.bytes })).status, 201);
         await page.goto(`${t.base}/passwords`, { waitUntil: 'networkidle' });
-        await page.locator('[data-action=unlock]').click(); await page.locator('[data-k=pass]').fill(passphrase); await page.locator('[data-k=unlock]').click();
-        await page.waitForFunction(() => OVLocker.state().unlocked);
-        await page.locator('#login-form').evaluate((form) => {
-            const values = { site: 'https://example.test/login', username: 'alice@example.test', password: 'browser-only-password', totp: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ' };
-            for (const [name, value] of Object.entries(values)) {
-                const input = form.elements[name]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
-                input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-        });
-        assert.equal(await page.locator('#login-form').evaluate((f) => f.checkValidity()), true, 'login form values are valid');
-        await page.locator('#login-form button.primary').click();
-        await page.waitForFunction(() => document.querySelector('#items h3')?.textContent.includes('example.test') || document.querySelector('#notice.error')?.textContent, { timeout: 30000 });
-        assert.equal(await page.locator('#notice').textContent(), '', 'password login save/display error');
-        assert.equal(JSON.stringify(await t.db.many('SELECT * FROM locker_items')).includes('browser-only-password'), false, 'password item stays opaque in database');
+        await page.locator('#vault input[name=vault-password]').fill('purple tractor seven lanterns');
+        await page.locator('#vault input[name=vault-password-again]').fill('purple tractor seven lanterns');
+        await page.locator('#vault button[type=submit]').click();
+        await page.locator('.vault-old').waitFor({ timeout: 60000 });
+        await page.locator('.vault-old button.primary').click();
+        await page.locator('[data-k=pass]').fill(passphrase); await page.locator('[data-k=unlock]').click();
+        await page.waitForFunction(() => !document.querySelector('.vault-old') && document.querySelectorAll('.vault-row').length === 1, null, { timeout: 60000 });
+        assert.match(await page.locator('.vault-row h3').first().textContent(), /older\.example/);
+        assert.equal((await t.db.many("SELECT id FROM locker_items WHERE kind='login' AND deleted_at IS NULL")).length, 0, 'the old copy is gone once it is in the vault');
+        await page.locator('.vault-add').click();
+        await page.locator('.vault-form input[name=name]').fill('Example');
+        await page.locator('.vault-form input[name=site]').fill('example.test/login');
+        await page.locator('.vault-form input[name=username]').fill('alice@example.test');
+        await page.locator('.vault-form input[name=password]').fill('browser-only-password');
+        await page.locator('.vault-form input[name=totp]').fill('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
+        await page.locator('.vault-form button[type=submit]').click();
+        await page.waitForFunction(() => document.querySelectorAll('.vault-row').length === 2, null, { timeout: 30000 });
+        assert.equal(await page.locator('#notice.error').count(), 0, 'password login save/display error');
+        const vaultRows = JSON.stringify(await t.db.many('SELECT * FROM locker_vault_items')) + JSON.stringify(await t.db.many('SELECT * FROM locker_vaults'));
+        assert.equal(/browser-only-password|older-browser-password|alice@example|purple tractor/.test(vaultRows), false, 'the vault stays opaque in the database');
         assert.equal(await page.locator('[data-totp]').count(), 1, 'TOTP is computed in the browser');
-        console.log('Browser encrypted password login round trip passed.');
+        assert.match(await page.locator('.login-code').textContent(), /^Code · \d{3} \d{3} · \d+s$/);
+        await page.locator('.vault-bar >> text=Lock').click();
+        await page.locator('#vault input[name=vault-password]').fill('purple tractor seven lanterns');
+        await page.locator('#vault button[type=submit]').click();
+        await page.waitForFunction(() => document.querySelectorAll('.vault-row').length === 2, null, { timeout: 60000 });
+        console.log('Browser password vault passed: made, an older login moved in, a login with a code saved, locked and unlocked, only ciphertext stored.');
         await page.goto(`${t.base}/sends`, { waitUntil: 'networkidle' });
         await page.locator('#send-form textarea').fill('A browser round trip that stays private.');
         await page.locator('#send-form button.primary').click();
