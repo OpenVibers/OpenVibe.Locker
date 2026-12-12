@@ -17,3 +17,42 @@ html[data-theme-mode=dark] .art-caption{color:#aecb9b}html[data-theme-mode=light
 
 /* Codes only (12-05): the switch beside the login search. */
 .codes-only{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--lk-border);border-radius:999px;font-weight:700;cursor:pointer;white-space:nowrap}.codes-only input{width:18px;height:18px;accent-color:var(--lk-accent)}
+
+/* The password vault (plan §11 step 1c, 12-12): js/vault-app.js. It uses the shared Locker kit's fields, buttons and
+   meter (ov-locker.css), whose colours live on .ovl-card / .ovl-sheet only, so the vault carries the same set. */
+.vault{--ovl-accent:var(--accent,#3b82f6);--ovl-on-accent:var(--on-accent,#fff);--ovl-surface:var(--bg-card,var(--bg-secondary,Canvas));--ovl-text:var(--text-primary,CanvasText);--ovl-muted:var(--text-muted,var(--text-secondary,color-mix(in srgb,CanvasText 60%,Canvas)));--ovl-line:var(--border,color-mix(in srgb,CanvasText 14%,transparent));--ovl-hover:var(--bg-hover,color-mix(in srgb,CanvasText 7%,transparent));--ovl-field:var(--bg-input,var(--bg-tertiary,Field));--ovl-bad:var(--danger,#ef4444);--ovl-ok:var(--success,#16a34a);display:grid;gap:14px;min-width:0}
+.vault *{box-sizing:border-box}
+.vault-wait{color:var(--lk-muted);margin:24px 0}
+.vault-card{margin:8px auto 0}
+.vault-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vault-search{flex:1 1 260px;min-width:0;min-height:46px;padding:0 14px;border-radius:12px;border:1px solid var(--ovl-line);background:var(--ovl-field);color:var(--ovl-text);font:inherit;font-size:15px}
+.vault-bar .ovl-btn{flex:none}
+.vault .vault-chips{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;margin:0 -2px;padding:2px}
+.vault .vault-chips::-webkit-scrollbar{display:none}
+.vault .vault-chip{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--ovl-line);background:transparent;color:var(--ovl-text);font:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:background-color .14s ease,border-color .14s ease,transform .14s ease}
+.vault .vault-chip:active{transform:scale(.97)}
+.vault .vault-chip[aria-selected=true],.vault .vault-chip[aria-checked=true]{background:var(--ovl-accent);border-color:var(--ovl-accent);color:var(--ovl-on-accent)}
+.vault-chip-n{font-variant-numeric:tabular-nums;opacity:.72;font-weight:500}
+.vault-list{display:grid;min-width:0}
+.vault-row{display:grid;grid-template-columns:44px minmax(0,1fr) auto;grid-template-areas:"mark body quick" ". acts acts";column-gap:12px;row-gap:10px;align-items:center;padding:14px 0;border-bottom:1px solid var(--lk-border);animation:vault-in .22s ease both}
+.vault-row:last-child{border-bottom:0}
+.vault-row>.login-mark{grid-area:mark}
+.vault-row>.login-body{grid-area:body;min-width:0}
+.vault-row .login-body h3,.vault-row .login-body p{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vault-row .login-body p{color:var(--lk-muted);font-size:14px}
+.vault-row .login-code{color:var(--lk-text);font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.vault .vault-quick{grid-area:quick;min-height:40px;padding:0 14px;border-radius:999px;font-size:13.5px;gap:6px;white-space:nowrap}
+.vault-row>.vault-acts{grid-area:acts;display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.vault .vault-acts button,.vault .vault-acts .button{flex:none;min-height:36px;padding:0 12px;border-radius:999px;font-size:13.5px;gap:6px;white-space:nowrap}
+.vault-form{display:grid;gap:12px;animation:vault-in .22s ease both}
+.vault-form h2{margin:0}
+.vault-field .ovl-iconbtn{width:auto;min-width:44px;padding:0 10px;font-size:13px;font-weight:700;color:var(--ovl-accent)}
+.vault-form textarea.ovl-input{height:auto;min-height:72px;padding:10px 0;resize:vertical}
+.vault-form .ovl-inputrow:has(textarea){align-items:stretch}
+.vault-trash{margin-left:auto;color:var(--ovl-bad)}
+.vault-old p{margin:6px 0 12px;color:var(--lk-muted)}
+.vault-old-status:empty{display:none}
+@keyframes vault-in{from{opacity:0;transform:translateY(var(--ov-move,6px))}to{opacity:1;transform:none}}
+html[data-ov-motion=off] .vault-row,html[data-ov-motion=off] .vault-form{animation:none}
+@media (pointer:coarse){.vault .vault-chip,.vault .vault-acts button,.vault .vault-acts .button,.vault .vault-quick{min-height:44px}}
+@media (max-width:700px){.vault-search{flex-basis:100%}.vault-bar .vault-add{flex:1 1 auto}.vault-trash{margin-left:0}}

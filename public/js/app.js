@@ -179,6 +179,7 @@
             return;
         }
         if (!['drive', 'sends', 'shared', 'passwords'].includes(page.mode)) return;
+        if (page.mode === 'passwords' && $('#vault')) return;   // the vault app owns this page now (vault-app.js) and moves these logins in itself
         if (page.mode === 'shared') {
             const result = await api('/api/v1/shared-with-me');
             items = result.items.map((r) => ({ id: r.ref.id, kind: 'file' }));
