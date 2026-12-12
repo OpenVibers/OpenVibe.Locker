@@ -16,6 +16,7 @@ const { createSharing } = require('./sharing');
 const { createUploads, SINGLE_LIMIT } = require('./uploads');
 const { createAccountDataForLocker } = require('./account-data');
 const { fail, wrap } = require('./errors');
+const { createVault, vaultRoutes } = require('./vault');
 async function createApp(options = {}) {
     const config = options.config || require('./config').load();
     const db = options.db || await openDb(config);
@@ -24,6 +25,7 @@ async function createApp(options = {}) {
     const service = createService({ db, config, network, media, now: options.now });
     const sharing = createSharing({ service, network });
     const uploads = createUploads({ service, sharing });
+    const vault = createVault({ db, now: options.now });
     const accountData = createAccountDataForLocker(service);
     const sso = options.sso || createSsoClient({ site: 'locker', baseUrl: config.baseUrl, clientId: config.clientId, clientSecret: config.clientSecret,
         networkUrl: config.networkUrl, networkInternalUrl: config.networkInternalUrl, secureCookies: config.secureCookies, httpOnlyAccess: true });
@@ -89,6 +91,7 @@ async function createApp(options = {}) {
         res.json(await network.json({ method, path: pathFor(req), token: req.token, preserveProblem: true,
             ...(method === 'PUT' ? { json: req.body } : {}) }));
     });
+    vaultRoutes(app, { vault, auth, wrap });
     app.get('/api/v1/me/keys/backup', keys('GET', () => '/api/v1/me/keys/backup'));
     app.put('/api/v1/me/keys', keys('PUT', () => '/api/v1/me/keys'));
     app.get('/api/v1/people/:subject/keys', keys('GET', (req) => `/api/v1/people/${encodeURIComponent(req.params.subject)}/keys`));
@@ -206,8 +209,8 @@ async function createApp(options = {}) {
         if (res.headersSent) return res.destroy();
         const status = Number(err.status) || 500;
         res.status(status).type('application/problem+json').json({ type: 'about:blank', status, code: err.code || 'locker.request.failed',
-            detail: status < 500 ? err.message : 'Locker could not complete this request. Please try again.' });
+            detail: status < 500 ? err.message : 'Locker could not complete this request. Please try again.', ...(status < 500 && err.extra ? err.extra : {}) });
     });
-    return { app, db, config, service, sharing, accountData };
+    return { app, db, config, service, sharing, accountData, vault };
 }
 module.exports = { createApp };

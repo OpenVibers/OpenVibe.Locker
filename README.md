@@ -106,6 +106,24 @@ while the account exists. Network owns the wrapped-key export. Account deletion 
 queues ciphertext erasure, cancels pending deliveries and removes memberships. Append-only access/moderation
 history and an account deletion marker are retained as security evidence; they contain no plaintext or keys.
 
+### The password vault (Bitwarden's key scheme)
+
+Being built (plan §11): one vault per person, encrypted on the device by `public/js/vault-core.js` (PBKDF2-SHA256
+master key over the lowercased salt, the server's `PBKDF2(masterKey, password, 1)`, HKDF-Expand `enc`/`mac`, a random
+64-byte vault key wrapped by it, items as EncString type 2: AES-256-CBC + HMAC-SHA256, MAC checked first). Locker keeps
+the KDF settings, the wrapped key, a scrypt of the password hash and the EncStrings; nothing it holds opens without the
+password. The same scheme lets Bitwarden's apps talk to Locker later (step 3).
+
+- `GET /api/v1/vault` → `{ vault: null }` or `{ vault: { salt, kdf, protected_key, revision } }`;
+  `POST /api/v1/vault` `{ salt, kdf: { iterations }, protected_key, auth_hash }` makes it (409 `vault.exists`).
+- `GET /api/v1/vault/sync` → `{ revision, trash_days, items, folders }`, the whole vault (as Bitwarden's `/sync`).
+- `POST /api/v1/vault/items` `{ type: login|note|card|identity|ssh_key, data, folder?, favorite? }`;
+  `PUT /api/v1/vault/items/:id` `{ data, revision, … }` (409 `vault.item.stale` carries the newer `item`);
+  `DELETE …/:id` to the trash (erased after 30 days), `?forever=1` from it; `POST …/:id/restore`.
+- `POST/PUT/DELETE /api/v1/vault/folders[/:id]` `{ name }` (removing a folder keeps its items).
+- `PUT /api/v1/vault/password` `{ auth_hash, salt, kdf, protected_key, new_auth_hash }` wraps the same vault key anew;
+  `DELETE /api/v1/vault` `{ auth_hash }` removes everything. Both answer 403 `vault.wrong_password` without it.
+
 ### Companion password access
 
 `/api/v1/companion` accepts only a Bearer token which Network validates live at
