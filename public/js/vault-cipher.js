@@ -8,7 +8,8 @@
 
      toCipher(V, kind, record, key)   { v: 2, type, name, notes, login?: { username, password, totp, uris: [{ uri, match }] },
                                         secureNote?: { type: 0 } }   (every string an EncString)
-     fromCipher(V, data, key)         the record vault-app draws: { name, notes, username, password, totp, uris }
+     fromCipher(V, data, key)         the record vault-app draws: { name, notes, username, password, totp, uris }; an item
+                                      with its own key (Bitwarden's apps: cipher.key) is opened with that
      isCipher(data)                   a v2 item (JSON) rather than a v1 EncString
 */
 (function (root, factory) {
@@ -57,6 +58,11 @@
     async function fromCipher(V, data, key) {
         var c = typeof data === 'string' ? JSON.parse(data) : data;
         if (!c || c.v !== 2) throw new Error('not a v2 item');
+        // An item Bitwarden's own apps made carries its own key (cipher.key: 64 bytes, an EncString under the vault key)
+        // and its fields are encrypted with that (12-13, Codex's note #716: a login the Bitwarden CLI made opened there
+        // but read "An item this device could not open" here). Open the item's key first; without one, the vault key.
+        // An edit made here writes the fields under the vault key again and no item key, which those apps read too.
+        if (c.key) key = await V.decrypt(c.key, key);
         var r = { v: 2, kind: KIND[c.type] || 'note', name: await decOrEmpty(V, c.name, key), notes: await decOrEmpty(V, c.notes, key) };
         if (c.login) {
             r.username = await decOrEmpty(V, c.login.username, key);

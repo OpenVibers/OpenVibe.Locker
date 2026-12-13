@@ -13,6 +13,7 @@ const path = require('path');
 const { execFile, execFileSync } = require('child_process');
 const https = require('https');
 const V = require('../public/js/vault-core.js');
+const C = require('../public/js/vault-cipher.js');
 const { boot } = require('./helpers');
 
 const which = (name) => (process.env.PATH || '').split(path.delimiter).map((d) => path.join(d, name)).find((f) => { try { fs.accessSync(f, fs.constants.X_OK); return true; } catch { return false; } });
@@ -84,6 +85,11 @@ test('the Bitwarden CLI logs in, syncs, creates and reads an item on a Locker va
         assert.equal(items.length, 1);
         const raw = JSON.stringify(items[0]);
         for (const plain of ['Proof login', 'proof-user', 'p@ss-from-cli', 'example.org', 'made by the Bitwarden CLI']) assert.ok(!raw.includes(plain), `"${plain}" is never stored readable`);
+        // And Locker's own web vault opens it (12-13, Codex's note #716: the CLI's item carries its own key and read
+        // "An item this device could not open" in Passwords).
+        const opened = await C.fromCipher(V, items[0].data, uk);
+        assert.deepEqual([opened.name, opened.username, opened.password, opened.uris, opened.notes],
+            ['Proof login', 'proof-user', 'p@ss-from-cli', ['https://example.org/login'], 'made by the Bitwarden CLI'], 'the web vault reads what the CLI wrote');
 
         const out = await bw(['logout'], S);
         assert.equal(out.code, 0);
