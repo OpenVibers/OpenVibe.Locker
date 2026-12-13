@@ -22,6 +22,8 @@ const ENC = /^2\.[A-Za-z0-9+/]{22}==\|[A-Za-z0-9+/=]{24,}\|[A-Za-z0-9+/]{43}=$/;
 const HASH = /^[A-Za-z0-9+/]{43}=$/;           // base64 of 32 bytes: PBKDF2(masterKey, password, 1)
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TYPES = ['login', 'note', 'card', 'identity', 'ssh_key'];
+// Bitwarden's CipherType for each kind (step 3a, 12-13): a v2 item is Bitwarden's cipher JSON, every text in it encrypted.
+const CIPHER_TYPE = { login: 1, note: 2, card: 3, identity: 4, ssh_key: 5 };
 const ITEM_MAX = 65536, KEY_MAX = 512, NAME_MAX = 2048;
 const MAX_ITEMS = 20000, MAX_FOLDERS = 1000;
 const TRASH_DAYS = 30;
@@ -32,6 +34,38 @@ function createVault({ db, now = Date.now }) {
     const enc = (v, max, what) => {
         if (typeof v !== 'string' || v.length > max || !ENC.test(v)) fail(400, 'vault.bad_data', `${what} must be encrypted on your device first (an EncString of type 2).`);
         return v;
+    };
+    /**
+     * An item's data: a v1 EncString of the whole record, or a v2 Bitwarden cipher (JSON) whose every string is an
+     * EncString, so nothing is ever stored in the clear. Numbers (types, match rules) and booleans pass; keys are plain
+     * words; at most six levels and 200 entries a list. Its type must be the item's kind.
+     */
+    const itemData = (v, kind) => {
+        if (typeof v === 'string' && v.charAt(0) === '{') {
+            if (v.length > ITEM_MAX) fail(400, 'vault.bad_data', 'An item is at most 64 KB.');
+            let c;
+            try { c = JSON.parse(v); } catch { fail(400, 'vault.bad_data', 'An item in Bitwarden\'s layout must be JSON.'); }
+            if (!c || typeof c !== 'object' || Array.isArray(c) || c.v !== 2) fail(400, 'vault.bad_data', 'A v2 item says v: 2.');
+            if (kind && c.type !== CIPHER_TYPE[kind]) fail(400, 'vault.bad_data', `A ${kind} item has type ${CIPHER_TYPE[kind]}.`);
+            const walk = (x, depth, where) => {
+                if (depth > 6) fail(400, 'vault.bad_data', 'An item nests at most six levels.');
+                if (x === null || typeof x === 'boolean') return;
+                if (typeof x === 'number') { if (!Number.isInteger(x) || Math.abs(x) > 1000) fail(400, 'vault.bad_data', `${where} must be a small whole number.`); return; }
+                if (typeof x === 'string') { if (!ENC.test(x)) fail(400, 'vault.bad_data', `${where} must be encrypted on your device first (an EncString of type 2).`); return; }
+                if (Array.isArray(x)) { if (x.length > 200) fail(400, 'vault.bad_data', 'A list in an item holds at most 200 entries.'); x.forEach((y) => walk(y, depth + 1, where)); return; }
+                if (typeof x === 'object') {
+                    for (const [k, y] of Object.entries(x)) {
+                        if (!/^[A-Za-z][A-Za-z0-9]{0,39}$/.test(k)) fail(400, 'vault.bad_data', 'An item\'s field names are plain words.');
+                        walk(y, depth + 1, k);
+                    }
+                    return;
+                }
+                fail(400, 'vault.bad_data', 'An item holds only encrypted text, numbers and true/false.');
+            };
+            walk(c, 0, 'item');
+            return v;
+        }
+        return enc(v, ITEM_MAX, 'data');
     };
     const kdfOf = (b) => {
         const iterations = Number(b && b.kdf && b.kdf.iterations);
@@ -132,7 +166,7 @@ function createVault({ db, now = Date.now }) {
         },
         async addItem(subject, b) {
             const type = TYPES.includes(b && b.type) ? b.type : fail(400, 'vault.bad_type', `type is one of ${TYPES.join(', ')}.`);
-            const data = enc(b.data, ITEM_MAX, 'data');
+            const data = itemData(b.data, type);
             return db.tx(async (t) => {
                 const rev = await bump(t, subject);
                 const n = await t.one('SELECT count(*)::int AS n FROM locker_vault_items WHERE owner=$1', [subject]);
@@ -145,7 +179,8 @@ function createVault({ db, now = Date.now }) {
             });
         },
         async editItem(subject, id, b) {
-            const data = enc(b && b.data, ITEM_MAX, 'data');
+            itemData(b && b.data, null);   // the shape now; its type once the item's kind is known
+            const data = b.data;
             return db.tx(async (t) => {
                 const cur = await itemIn(t, subject, id);
                 if (Number(b.revision) !== Number(cur.revision)) {
@@ -153,6 +188,7 @@ function createVault({ db, now = Date.now }) {
                     throw Object.assign(e, { status: 409, code: 'vault.item.stale', extra: { item: itemOut(cur) } });
                 }
                 const type = b.type === undefined ? cur.type : TYPES.includes(b.type) ? b.type : fail(400, 'vault.bad_type', `type is one of ${TYPES.join(', ')}.`);
+                itemData(data, type);
                 const folder = b.folder === undefined ? cur.folder : await folderOk(t, subject, b.folder);
                 const favorite = b.favorite === undefined ? cur.favorite : !!b.favorite;
                 const rev = await bump(t, subject);
