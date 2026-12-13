@@ -10,6 +10,21 @@ const { boot, SUBJECT } = require('./helpers');
 
 const ENC = /^2\.[A-Za-z0-9+/]{22}==\|[A-Za-z0-9+/=]{24,}\|[A-Za-z0-9+/]{43}=$/;
 
+test('an item with its own key (as Bitwarden\'s apps make them) opens with the vault key (12-13, note #716)', async () => {
+    const uk = V.makeUserKey();
+    const itemKey = V.makeUserKey();
+    // Bitwarden's apps: a 64-byte key per item, wrapped by the vault key, and every field under the item's key.
+    const c = { v: 2, type: 1, key: await V.encrypt(itemKey, uk), name: await V.encrypt('Made by the CLI', itemKey), notes: null,
+        login: { username: await V.encrypt('proof-user', itemKey), password: await V.encrypt('p@ss', itemKey), totp: null, uris: [{ uri: await V.encrypt('https://example.org', itemKey), match: null }] } };
+    const back = await C.fromCipher(V, JSON.stringify(c), uk);
+    assert.deepEqual([back.name, back.username, back.password, back.uris], ['Made by the CLI', 'proof-user', 'p@ss', ['https://example.org']]);
+    await assert.rejects(() => C.fromCipher(V, c, V.makeUserKey()), /not made with this key/, 'another vault key cannot open it');
+    // An edit here writes it back under the vault key, with no item key: both readers open it.
+    const again = await C.toCipher(V, 'login', back, uk);
+    assert.equal(again.key, undefined);
+    assert.equal((await C.fromCipher(V, again, uk)).password, 'p@ss');
+});
+
 test('a login and a note round-trip through the cipher layout, every text encrypted', async () => {
     const uk = V.makeUserKey();
     const login = { name: 'Example', uris: ['https://example.com'], username: 'ada', password: 'correct horse', totp: 'JBSWY3DPEHPK3PXP', notes: 'old account' };
