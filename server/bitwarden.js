@@ -7,7 +7,7 @@
  * (name@openvibe.network, its salt) and vault password. Nothing here ever sees a password or a key: only the password's
  * hash, checked against the slow hash Locker keeps, and EncStrings.
  *
- *   POST /identity/accounts/prelogin        { email } → the KDF (an unknown email gets the default, as Bitwarden's does)
+ *   POST /identity/accounts/prelogin[/password]  { email } → the KDF and salt (an unknown email: the default, as Bitwarden's)
  *   POST /identity/connect/token            grant_type=password (username = email, password = the hash) | refresh_token
  *   GET  /api/config, /api/devices/knowndevice
  *   GET  /api/sync                          profile, folders, ciphers (v2 items; a v1 item moves when the web vault opens)
@@ -102,8 +102,15 @@ function bitwardenRouter({ db, vault, config, now = Date.now }) {
     function unlockOf(v) {
         return { Kdf: { KdfType: 0, Iterations: v.kdf_iterations, Memory: null, Parallelism: null }, MasterKeyEncryptedUserKey: v.protected_key, Salt: v.salt };
     }
+    /** The account key pair as 2026 clients read it (AccountKeys / accountKeys). */
+    function accountKeys(v) {
+        if (!v.private_key || !v.public_key) return null;
+        return { publicKeyEncryptionKeyPair: { wrappedPrivateKey: v.private_key, publicKey: v.public_key, signedPublicKey: null },
+            signatureKeyPair: null, securityState: null, object: 'privateKeys' };
+    }
     function tokenAnswer(v, access, refresh) {
         return {
+            AccountKeys: accountKeys(v),
             access_token: access, expires_in: ACCESS_S, token_type: 'Bearer', refresh_token: refresh, scope: 'api offline_access',
             Key: v.protected_key, PrivateKey: v.private_key || null, Kdf: 0, KdfIterations: v.kdf_iterations, KdfMemory: null, KdfParallelism: null,
             ResetMasterPassword: false, ForcePasswordReset: false, MasterPasswordPolicy: { Object: 'masterPasswordPolicy' }, unofficialServer: true,
@@ -113,10 +120,17 @@ function bitwardenRouter({ db, vault, config, now = Date.now }) {
     const grantFail = (res, status = 400) => res.status(status).json({ error: 'invalid_grant', error_description: 'invalid_username_or_password',
         ErrorModel: { Message: 'Username or password is incorrect. Try again', Object: 'error' } });
 
-    r.post('/identity/accounts/prelogin', edge, json, send(async (req) => {
-        const v = await vault.bySalt(req.body && req.body.email);
-        return { kdf: 0, kdfIterations: v && v.bitwarden_apps ? v.kdf_iterations : DEFAULT_ITERATIONS, kdfMemory: null, kdfParallelism: null };
-    }));
+    // Both prelogins: the older answer (kdf, kdfIterations) and the one 2026 clients ask /prelogin/password for
+    // (kdfSettings and the salt, the email itself).
+    const prelogin = send(async (req) => {
+        const email = String((req.body && req.body.email) || '').trim().toLowerCase();
+        const v = await vault.bySalt(email);
+        const iterations = v && v.bitwarden_apps ? v.kdf_iterations : DEFAULT_ITERATIONS;
+        return { kdf: 0, kdfIterations: iterations, kdfMemory: null, kdfParallelism: null,
+            kdfSettings: { kdfType: 0, iterations, memory: null, parallelism: null }, salt: v && v.bitwarden_apps ? v.salt : email };
+    });
+    r.post('/identity/accounts/prelogin', edge, json, prelogin);
+    r.post('/identity/accounts/prelogin/password', edge, json, prelogin);
     r.options('/identity/*', edge);
 
     r.post('/identity/connect/token', edge, form, json, async (req, res) => {
@@ -175,7 +189,7 @@ function bitwardenRouter({ db, vault, config, now = Date.now }) {
         return { id: uuidOf(`user:${v.subject}`), name: String(v.salt).split('@')[0], email: v.salt, emailVerified: true, premium: true,
             premiumFromOrganization: false, masterPasswordHint: null, culture: 'en-US', twoFactorEnabled: false, key: v.protected_key,
             privateKey: v.private_key || null, securityStamp: stamp(v), forcePasswordReset: false, usesKeyConnector: false, avatarColor: null,
-            creationDate: isoOf(v.created_at), organizations: [], providers: [], providerOrganizations: [], object: 'profile' };
+            creationDate: isoOf(v.created_at), accountKeys: accountKeys(v), organizations: [], providers: [], providerOrganizations: [], object: 'profile' };
     }
     function folderOf(f) { return { id: f.id, name: f.name, revisionDate: isoOf(f.updated_at), object: 'folder' }; }
     /** A Locker item as Bitwarden's cipher, or null for a v1 item (one EncString, which Bitwarden's apps cannot read). */
@@ -184,7 +198,7 @@ function bitwardenRouter({ db, vault, config, now = Date.now }) {
         let c; try { c = JSON.parse(it.data); } catch { return null; }
         const login = c.login ? {
             username: c.login.username ?? null, password: c.login.password ?? null, totp: c.login.totp ?? null,
-            uris: Array.isArray(c.login.uris) ? c.login.uris.map((u) => ({ uri: u.uri ?? null, match: u.match ?? null, uriChecksum: null })) : null,
+            uris: Array.isArray(c.login.uris) ? c.login.uris.map((u) => ({ uri: u.uri ?? null, match: u.match ?? null, uriChecksum: u.uriChecksum ?? null })) : null,
             passwordRevisionDate: null, autofillOnPageLoad: null, fido2Credentials: null,
         } : null;
         return {
@@ -210,7 +224,8 @@ function bitwardenRouter({ db, vault, config, now = Date.now }) {
         if (t === 1) {
             const l = b.login || {};
             c.login = { username: l.username ?? null, password: l.password ?? null, totp: l.totp ?? null,
-                uris: Array.isArray(l.uris) ? l.uris.map((u) => ({ uri: (u && u.uri) ?? null, match: Number.isInteger(u && u.match) ? u.match : null })) : [] };
+                // A website keeps its checksum (an EncString of its hash): 2026 clients drop a website whose checksum is missing.
+                uris: Array.isArray(l.uris) ? l.uris.map((u) => ({ uri: (u && u.uri) ?? null, match: Number.isInteger(u && u.match) ? u.match : null, uriChecksum: (u && u.uriChecksum) ?? null })) : [] };
         } else if (t === 2) c.secureNote = { type: 0 };
         else if (t === 3) c.card = pick(b.card, ['cardholderName', 'brand', 'number', 'expMonth', 'expYear', 'code']);
         else if (t === 4) c.identity = pick(b.identity, IDENTITY);
@@ -249,6 +264,13 @@ function bitwardenRouter({ db, vault, config, now = Date.now }) {
     }));
     r.get(...api('/api/accounts/profile'), send((req) => profileOf(req.bw.vault)));
     r.get(...api('/api/accounts/revision-date'), send((req) => new Date(req.bw.vault.updated_at).getTime()));
+    // 2026 clients tell the server the id of the vault key once (a migration they run after sign-in); kept, never trusted for anything.
+    r.post(...api('/api/accounts/key-management/user-key-id'), send(async (req) => {
+        if (process.env.LOCKER_BW_DEBUG) console.log('[bitwarden] user-key-id body', JSON.stringify(req.body).slice(0, 300));
+        const id = req.body && (req.body.userKeyId || req.body.keyId || req.body.id);
+        if (typeof id === 'string' && id.length <= 200) await db.exec('UPDATE locker_vaults SET user_key_id=$2 WHERE subject=$1', [req.bw.subject, id]);
+        return undefined;
+    }));
     r.post(...api('/api/accounts/keys'), send(async (req) => {
         const v = await vaultCall(() => vault.setKeyPair(req.bw.subject, req.body || {}));
         return { publicKey: v.public_key, privateKey: v.private_key, object: 'keys' };

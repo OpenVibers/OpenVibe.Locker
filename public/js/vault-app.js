@@ -108,6 +108,18 @@
         await decryptAll(s);
         draw();
         upgradeItems();
+        ensureKeyPair();
+    }
+    // The account key pair Bitwarden's apps need (step 3b): made here once, the private half locked with the vault key.
+    async function ensureKeyPair() {
+        if (!st.vault || st.vault.has_key_pair || !st.key || typeof V.makeKeyPair !== 'function' || ensureKeyPair.busy) return;
+        ensureKeyPair.busy = true;
+        try {
+            const kp = await V.makeKeyPair(st.key);
+            const out = await api('/api/v1/vault/keys', { method: 'PUT', json: { public_key: kp.publicKey, encrypted_private_key: kp.encryptedPrivateKey } });
+            st.vault = Object.assign({}, st.vault, out.vault);
+        } catch { /* the next unlock tries again */ }
+        ensureKeyPair.busy = false;
     }
     // v1 items (one EncString of the whole record) are written again in Bitwarden's layout, one at a time, once a session.
     let upgrading = false;

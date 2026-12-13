@@ -21,3 +21,5 @@ CREATE TABLE locker_bw_sessions (
 );
 CREATE INDEX locker_bw_sessions_subject ON locker_bw_sessions(subject);
 CREATE INDEX locker_bw_sessions_refresh_expires ON locker_bw_sessions(refresh_expires);
+-- The id 2026 Bitwarden clients give the vault key after sign-in (their key-id migration); kept so they stop asking.
+ALTER TABLE locker_vaults ADD COLUMN user_key_id text;

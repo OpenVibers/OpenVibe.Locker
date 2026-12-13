@@ -92,7 +92,7 @@ function createVault({ db, now = Date.now }) {
         return w.length === got.length && timingSafeEqual(w, got);
     }
     const shown = (v) => v && { salt: v.salt, kdf: { type: 'pbkdf2-sha256', iterations: v.kdf_iterations }, protected_key: v.protected_key, revision: v.revision,
-        bitwarden_apps: !!v.bitwarden_apps };
+        bitwarden_apps: !!v.bitwarden_apps, has_key_pair: !!v.private_key };
     const itemOut = (r) => ({ id: r.id, type: r.type, data: r.data, folder: r.folder, favorite: r.favorite, revision: r.revision,
         created_at: r.created_at, updated_at: r.updated_at, deleted_at: r.deleted_at });
     const folderOut = (r) => ({ id: r.id, name: r.name, revision: r.revision, created_at: r.created_at, updated_at: r.updated_at });
@@ -270,7 +270,9 @@ function createVault({ db, now = Date.now }) {
         async setBitwarden(subject, b) {
             const on = !!(b && b.on);
             return db.tx(async (t) => {
-                await proven(t, subject, b && b.auth_hash);
+                const v = await proven(t, subject, b && b.auth_hash);
+                // Their 2026 apps need the account key pair from sign-in on; the web vault makes it at unlock.
+                if (on && !v.private_key) fail(409, 'vault.no_key_pair', 'Lock your vault and open it again on this page, then turn this on.');
                 const row = await t.one('UPDATE locker_vaults SET bitwarden_apps=$2, updated_at=$3 WHERE subject=$1 RETURNING *', [subject, on, iso()]);
                 if (!on) await t.exec('DELETE FROM locker_bw_sessions WHERE subject=$1', [subject]);
                 return { vault: shown(row) };
@@ -283,6 +285,10 @@ function createVault({ db, now = Date.now }) {
             if (!/^[A-Za-z0-9+/]{100,2000}={0,2}$/.test(pub)) fail(400, 'vault.bad_key', 'publicKey is a base64 SPKI public key.');
             const row = await db.maybe('UPDATE locker_vaults SET private_key=$2, public_key=$3, updated_at=$4 WHERE subject=$1 AND private_key IS NULL RETURNING *', [subject, priv, pub, iso()]);
             return row || mine(subject);
+        },
+        /** The web vault's call: the key pair it made, kept once. */
+        async keyPair(subject, b) {
+            return { vault: shown(await this.setKeyPair(subject, b)) };
         },
         /** One item of the vault (any state), as the routes show it. */
         async item(subject, id) {
@@ -319,6 +325,7 @@ function vaultRoutes(app, { vault, auth, wrap }) {
     app.delete('/api/v1/vault/folders/:id', j((s, req) => vault.removeFolder(s, req.params.id)));
     // Bitwarden's apps (step 3b): on or off with the vault password.
     app.put('/api/v1/vault/bitwarden', j((s, req) => vault.setBitwarden(s, req.body || {})));
+    app.put('/api/v1/vault/keys', j((s, req) => vault.keyPair(s, req.body || {})));
 }
 
 module.exports = { createVault, vaultRoutes, TYPES, CIPHER_TYPE, ENC, UUID };

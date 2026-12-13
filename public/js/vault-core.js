@@ -120,10 +120,20 @@
         }
     }
 
+    // The account's key pair (plan §11 step 3b, 12-13): Bitwarden's apps need one from sign-in on (their 2026 clients stop
+    // without it). Made as Bitwarden makes it at registration, RSA-OAEP 2048 with SHA-1: the private key (PKCS #8) encrypted
+    // with the vault key, here on the device; the public key (SPKI, base64) in the clear.
+    async function makeKeyPair(key64) {
+        var pair = await subtle().generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-1' }, true, ['encrypt', 'decrypt']);
+        var pub = new Uint8Array(await subtle().exportKey('spki', pair.publicKey));
+        var priv = new Uint8Array(await subtle().exportKey('pkcs8', pair.privateKey));
+        return { publicKey: b64(pub), encryptedPrivateKey: await encrypt(priv, key64) };
+    }
+
     return {
         DEFAULT_ITERATIONS: DEFAULT_ITERATIONS, MIN_ITERATIONS: MIN_ITERATIONS,
         makeMasterKey: makeMasterKey, authHash: authHash, stretch: stretch, makeUserKey: makeUserKey,
-        encrypt: encrypt, decrypt: decrypt, decryptText: decryptText, protectUserKey: protectUserKey, unlock: unlock,
+        encrypt: encrypt, decrypt: decrypt, decryptText: decryptText, protectUserKey: protectUserKey, unlock: unlock, makeKeyPair: makeKeyPair,
         _b64: b64, _unb64: unb64,
     };
 });

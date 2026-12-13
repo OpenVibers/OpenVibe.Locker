@@ -41,11 +41,16 @@ test('Bitwarden apps: off by default, then a whole session', async () => {
         const off = await signIn();
         assert.deepEqual([off.status, off.body.error], [400, 'invalid_grant']);
 
-        // On, with the vault password only.
+        // On, with the vault password only, once the web vault has made the account key pair (2026 apps need it).
+        assert.equal((await mine('PUT', '/api/v1/vault/bitwarden', { on: true, auth_hash: auth })).body.code, 'vault.no_key_pair');
+        const kp = await V.makeKeyPair(uk);
+        const withKeys = await mine('PUT', '/api/v1/vault/keys', { public_key: kp.publicKey, encrypted_private_key: kp.encryptedPrivateKey });
+        assert.equal(withKeys.body.vault.has_key_pair, true);
         assert.equal((await mine('PUT', '/api/v1/vault/bitwarden', { on: true, auth_hash: await V.authHash(mk, 'wrong') })).status, 403);
         const on = await mine('PUT', '/api/v1/vault/bitwarden', { on: true, auth_hash: auth });
         assert.equal(on.body.vault.bitwarden_apps, true);
-        assert.deepEqual((await bw('POST', '/identity/accounts/prelogin', { json: { email: EMAIL } })).body, { kdf: 0, kdfIterations: 100000, kdfMemory: null, kdfParallelism: null });
+        assert.deepEqual((await bw('POST', '/identity/accounts/prelogin', { json: { email: EMAIL } })).body, { kdf: 0, kdfIterations: 100000, kdfMemory: null, kdfParallelism: null,
+            kdfSettings: { kdfType: 0, iterations: 100000, memory: null, parallelism: null }, salt: EMAIL });
 
         // The password grant: the hash Locker already checks; the vault key wrapped as Locker keeps it.
         assert.equal((await signIn(await V.authHash(mk, 'nope'))).body.error, 'invalid_grant');
@@ -54,6 +59,7 @@ test('Bitwarden apps: off by default, then a whole session', async () => {
         assert.equal(tok.body.Key, made.body.vault.protected_key);
         assert.equal(tok.body.KdfIterations, 100000);
         assert.equal(tok.body.UserDecryptionOptions.HasMasterPassword, true);
+        assert.deepEqual(tok.body.AccountKeys.publicKeyEncryptionKeyPair, { wrappedPrivateKey: kp.encryptedPrivateKey, publicKey: kp.publicKey, signedPublicKey: null });
         const claims = JSON.parse(Buffer.from(tok.body.access_token.split('.')[1], 'base64url').toString());
         assert.equal(claims.email, EMAIL);
         assert.match(claims.sub, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -108,11 +114,11 @@ test('Bitwarden apps: off by default, then a whole session', async () => {
         assert.equal((await bw('GET', '/api/folders', { token: T })).body.data.length, 1);
         assert.equal((await bw('DELETE', `/api/folders/${folder.body.id}`, { token: T })).status, 200);
 
-        // The key pair, once; the next sign-in hands back the private key.
+        // The key pair is kept once: an app cannot replace the one the web vault made.
         const pub = Buffer.alloc(294, 7).toString('base64');
-        const keys = await bw('POST', '/api/accounts/keys', { token: T, json: { publicKey: pub, encryptedPrivateKey: await e('private key bytes') } });
+        const keys = await bw('POST', '/api/accounts/keys', { token: T, json: { publicKey: pub, encryptedPrivateKey: await e('another') } });
         assert.equal(keys.status, 200, JSON.stringify(keys.body));
-        assert.equal((await bw('POST', '/api/accounts/keys', { token: T, json: { publicKey: pub, encryptedPrivateKey: await e('another') } })).body.privateKey, keys.body.privateKey, 'never replaced');
+        assert.equal(keys.body.privateKey, kp.encryptedPrivateKey, 'never replaced');
         assert.equal(typeof (await bw('GET', '/api/accounts/revision-date', { token: T })).body, 'number');
 
         // Refresh rotates; the old refresh token is spent.
