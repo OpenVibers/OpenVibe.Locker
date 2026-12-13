@@ -164,6 +164,8 @@
         const go = el('button', 'ovl-btn is-primary', 'Make my vault', { type: 'submit' });
         a.input.addEventListener('input', () => { const s = score(a.input.value); meter.dataset.score = String(s.n); meter.lastChild.textContent = s.words; });
         form.append(a.wrap, b.wrap, msg, go);
+        // 12-13 (Codex's note #669: an account with no vault saw nothing of Bitwarden's apps): say they come next.
+        const after = el('p', 'ovl-lead vault-next', "Then use it in Bitwarden's own apps too (the browser extension, the phone and desktop apps): turn on Bitwarden's apps in your vault once it is made.");
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             msg.classList.remove('is-bad'); msg.textContent = '';
@@ -181,7 +183,7 @@
                 say('Your vault is ready.');
             } catch (err) { done(); msg.textContent = err.message; msg.classList.add('is-bad'); }
         });
-        card.append(form);
+        card.append(form, after);
         mount.append(card);
         a.input.focus({ preventScroll: true });
     }
