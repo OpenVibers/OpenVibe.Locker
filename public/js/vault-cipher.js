@@ -1,0 +1,73 @@
+/* OpenVibe.Locker — vault items in Bitwarden's cipher layout (plan §11 step 3a, 12-13).
+
+   Bitwarden's apps read an item field by field: its name, notes, a login's username, password, two-factor secret and
+   each website are each their own EncString (vault-core.js `encrypt`, the vault key). Locker's first items (v1) were one
+   EncString of the whole record, which no Bitwarden app can read. An item is now stored as Bitwarden's cipher JSON with
+   every text field encrypted on its own (v2); the server checks that every text in it is an EncString, so nothing is
+   ever stored in the clear. vault-app.js reads both, writes v2 and moves v1 items to v2 at unlock.
+
+     toCipher(V, kind, record, key)   { v: 2, type, name, notes, login?: { username, password, totp, uris: [{ uri, match }] },
+                                        secureNote?: { type: 0 } }   (every string an EncString)
+     fromCipher(V, data, key)         the record vault-app draws: { name, notes, username, password, totp, uris }
+     isCipher(data)                   a v2 item (JSON) rather than a v1 EncString
+*/
+(function (root, factory) {
+    var api = factory();
+    if (typeof module === 'object' && module.exports) module.exports = api;
+    if (root && root.document) root.OVVaultCipher = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+    'use strict';
+    // Bitwarden's CipherType numbers.
+    var TYPE = { login: 1, note: 2, card: 3, identity: 4, ssh_key: 5 };
+    var KIND = { 1: 'login', 2: 'note', 3: 'card', 4: 'identity', 5: 'ssh_key' };
+
+    function isCipher(data) { return typeof data === 'string' && data.charAt(0) === '{'; }
+
+    async function encOrNull(V, text, key) {
+        if (text === undefined || text === null || text === '') return null;
+        return V.encrypt(String(text), key);
+    }
+    async function decOrEmpty(V, s, key) { return s ? V.decryptText(s, key) : ''; }
+
+    async function toCipher(V, kind, record, key) {
+        var r = record || {};
+        var out = {
+            v: 2,
+            type: TYPE[kind] || TYPE.note,
+            // Bitwarden requires a name; an unnamed login is named by its website when the app shows it.
+            name: await V.encrypt(String(r.name || ''), key),
+            notes: await encOrNull(V, r.notes, key),
+        };
+        if (kind === 'login') {
+            var uris = [];
+            var list = Array.isArray(r.uris) ? r.uris : [];
+            for (var i = 0; i < list.length; i++) if (list[i]) uris.push({ uri: await V.encrypt(String(list[i]), key), match: null });
+            out.login = {
+                username: await encOrNull(V, r.username, key),
+                password: await encOrNull(V, r.password, key),
+                totp: await encOrNull(V, r.totp, key),
+                uris: uris,
+            };
+        } else if (kind === 'note') {
+            out.secureNote = { type: 0 };
+        }
+        return out;
+    }
+
+    async function fromCipher(V, data, key) {
+        var c = typeof data === 'string' ? JSON.parse(data) : data;
+        if (!c || c.v !== 2) throw new Error('not a v2 item');
+        var r = { v: 2, kind: KIND[c.type] || 'note', name: await decOrEmpty(V, c.name, key), notes: await decOrEmpty(V, c.notes, key) };
+        if (c.login) {
+            r.username = await decOrEmpty(V, c.login.username, key);
+            r.password = await decOrEmpty(V, c.login.password, key);
+            r.totp = await decOrEmpty(V, c.login.totp, key);
+            r.uris = [];
+            var list = Array.isArray(c.login.uris) ? c.login.uris : [];
+            for (var i = 0; i < list.length; i++) if (list[i] && list[i].uri) r.uris.push(await V.decryptText(list[i].uri, key));
+        }
+        return r;
+    }
+
+    return { TYPE: TYPE, KIND: KIND, isCipher: isCipher, toCipher: toCipher, fromCipher: fromCipher };
+});

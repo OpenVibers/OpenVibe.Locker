@@ -5,6 +5,10 @@
 (function () {
     'use strict';
     const V = window.OVVault, P = window.LockerPasswords || {};
+    // Items in Bitwarden's layout (step 3a, 12-13): read both, write v2, move v1 items over at unlock (vault-cipher.js).
+    const C = window.OVVaultCipher;
+    const sealItem = async (kind, record) => (C ? JSON.stringify(await C.toCipher(V, kind, record, st.key)) : V.encrypt(JSON.stringify(record), st.key));
+    const openItem = async (data) => (C && C.isCipher(data) ? C.fromCipher(V, data, st.key) : JSON.parse(await V.decryptText(data, st.key)));
     const mount = document.getElementById('vault');
     if (!mount || !V || !window.crypto || !crypto.subtle) return;
     const L = window.OVLocker;
@@ -92,7 +96,7 @@
         const items = [];
         for (const it of sync.items) {
             let data = null;
-            try { data = JSON.parse(await V.decryptText(it.data, st.key)); } catch { data = { name: 'An item this device could not open', broken: true }; }
+            try { data = await openItem(it.data); } catch { data = { name: 'An item this device could not open', broken: true }; }
             items.push({ row: it, data });
         }
         const folders = [];
@@ -103,6 +107,25 @@
         const s = await api('/api/v1/vault/sync');
         await decryptAll(s);
         draw();
+        upgradeItems();
+    }
+    // v1 items (one EncString of the whole record) are written again in Bitwarden's layout, one at a time, once a session.
+    let upgrading = false;
+    async function upgradeItems() {
+        if (upgrading || !C) return;
+        const old = st.items.filter((it) => !it.data.broken && !it.row.deleted_at && !C.isCipher(it.row.data) && C.TYPE[it.row.type]);
+        if (!old.length) return;
+        upgrading = true;
+        let moved = 0;
+        for (const it of old) {
+            try {
+                const data = JSON.stringify(await C.toCipher(V, it.row.type, it.data, st.key));
+                await api(`/api/v1/vault/items/${it.row.id}`, { method: 'PUT', json: { data, revision: it.row.revision } });
+                moved++;
+            } catch { /* changed elsewhere or offline: the next unlock tries again */ }
+        }
+        upgrading = false;
+        if (moved) { const s = await api('/api/v1/vault/sync').catch(() => null); if (s) { await decryptAll(s); draw(); } }
     }
 
     // ── drawing ──────────────────────────────────────────────────────────────
@@ -223,7 +246,7 @@
                 for (const r of parsed.records) {
                     imp.textContent = `Saving ${++n} of ${parsed.records.length}…`;
                     const record = { v: 1, name: r.name || '', uris: r.site ? [r.site] : [], username: r.username || '', password: r.password || '', totp: r.totp || '', notes: r.notes || '' };
-                    await api('/api/v1/vault/items', { method: 'POST', json: { type: 'login', data: await V.encrypt(JSON.stringify(record), st.key) } });
+                    await api('/api/v1/vault/items', { method: 'POST', json: { type: 'login', data: await sealItem('login', record) } });
                 }
                 await sync();
                 say(`Imported ${n} from ${parsed.format === 'bitwarden' ? 'Bitwarden' : parsed.format === 'otpauth' ? 'your authenticator' : 'the file'}${parsed.skipped ? `; ${parsed.skipped} skipped` : ''}.`);
@@ -381,7 +404,7 @@
             } else if (!record.name && !record.notes.trim()) { msg.textContent = 'Write something first.'; msg.classList.add('is-bad'); return; }
             const done = busy(save, 'Saving…');
             try {
-                const data = await V.encrypt(JSON.stringify(record), st.key);
+                const data = await sealItem(ed.type, record);
                 if (ed.id) await api(`/api/v1/vault/items/${ed.id}`, { method: 'PUT', json: { data, revision: ed.revision } });
                 else await api('/api/v1/vault/items', { method: 'POST', json: { type: ed.type, data } });
                 st.editing = null;
@@ -391,7 +414,7 @@
                 done();
                 if (err.code === 'vault.item.stale' && err.body && err.body.item) {
                     // Changed on another device: show the newer copy to edit from.
-                    try { ed.data = JSON.parse(await V.decryptText(err.body.item.data, st.key)); ed.revision = err.body.item.revision; } catch { /* keep */ }
+                    try { ed.data = await openItem(err.body.item.data); ed.revision = err.body.item.revision; } catch { /* keep */ }
                     drawEditor(box);
                     say('This changed on another device. Here is the newer copy; make your change again.', true);
                     return;
@@ -435,7 +458,7 @@
                     go.textContent = `Moving ${i + 1} of ${st.old.length}…`;
                     const d = await readOld(item.id);
                     const record = { v: 1, name: d.name || '', uris: d.site ? [d.site] : [], username: d.username || '', password: d.password || '', totp: d.totp || '', notes: d.notes || '' };
-                    await api('/api/v1/vault/items', { method: 'POST', json: { type: 'login', data: await V.encrypt(JSON.stringify(record), st.key) } });
+                    await api('/api/v1/vault/items', { method: 'POST', json: { type: 'login', data: await sealItem('login', record) } });
                     moved.push(item.id);
                 }
                 // Only once every one is safely in the vault do the old copies go.

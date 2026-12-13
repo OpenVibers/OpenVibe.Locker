@@ -131,12 +131,12 @@ test('the account export carries the vault, still encrypted; deleting the accoun
     assert.equal(await ctx.db.value('SELECT count(*)::int FROM locker_vault_items WHERE owner=$1', [SUBJECT]), 0);
 });
 
-test('/passwords is the vault app (vault-core + vault-app), not the old envelope form', async (t) => {
+test('/passwords is the vault app (vault-core + vault-cipher + vault-app), not the old envelope form', async (t) => {
     const ctx = await boot();
     t.after(() => ctx.close());
     const html = await (await ctx.request('GET', '/passwords')).text();
     assert.match(html, /<section id="vault" class="vault"/);
-    assert.match(html, /<script defer src="\/js\/vault-core\.js"><\/script><script defer src="\/js\/vault-app\.js"><\/script>/, 'after the shared Locker kit, in order');
+    assert.match(html, /<script defer src="\/js\/vault-core\.js"><\/script><script defer src="\/js\/vault-cipher\.js"><\/script><script defer src="\/js\/vault-app\.js"><\/script>/, 'after the shared Locker kit, in order (the cipher layout before the app, 12-13)');
     assert.ok(!html.includes('id="login-form"') && !html.includes('id="items"'), 'the old form and list are gone');
     const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public/js/app.js'), 'utf8');
     assert.match(app, /page\.mode === 'passwords' && \$\('#vault'\)\) return;/, 'app.js leaves the page to the vault app');

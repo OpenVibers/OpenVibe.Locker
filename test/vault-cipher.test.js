@@ -1,0 +1,57 @@
+'use strict';
+// Vault items in Bitwarden's cipher layout (plan §11 step 3a, 12-13): every text field its own EncString, so Bitwarden's
+// apps can read them (step 3b). The device writes them with public/js/vault-cipher.js; the server takes one only when
+// every text in it is encrypted and its type is the item's kind; a v1 item (one EncString) can be rewritten as v2.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const V = require('../public/js/vault-core.js');
+const C = require('../public/js/vault-cipher.js');
+const { boot, SUBJECT } = require('./helpers');
+
+const ENC = /^2\.[A-Za-z0-9+/]{22}==\|[A-Za-z0-9+/=]{24,}\|[A-Za-z0-9+/]{43}=$/;
+
+test('a login and a note round-trip through the cipher layout, every text encrypted', async () => {
+    const uk = V.makeUserKey();
+    const login = { name: 'Example', uris: ['https://example.com'], username: 'ada', password: 'correct horse', totp: 'JBSWY3DPEHPK3PXP', notes: 'old account' };
+    const c = await C.toCipher(V, 'login', login, uk);
+    assert.equal(c.v, 2);
+    assert.equal(c.type, 1);
+    const texts = [c.name, c.notes, c.login.username, c.login.password, c.login.totp, c.login.uris[0].uri];
+    assert.ok(texts.every((s) => ENC.test(s)), 'every text is an EncString');
+    assert.ok(!JSON.stringify(c).includes('correct horse') && !JSON.stringify(c).includes('example.com'), 'nothing in the clear');
+    const back = await C.fromCipher(V, JSON.stringify(c), uk);
+    assert.deepEqual([back.name, back.uris, back.username, back.password, back.totp, back.notes], [login.name, login.uris, login.username, login.password, login.totp, login.notes]);
+    const note = await C.toCipher(V, 'note', { name: 'Wi-Fi', notes: 'the code is 1234' }, uk);
+    assert.deepEqual([note.type, note.secureNote, note.login], [2, { type: 0 }, undefined]);
+    assert.equal((await C.fromCipher(V, note, uk)).notes, 'the code is 1234');
+    const empty = await C.toCipher(V, 'login', { name: 'Only a name' }, uk);
+    assert.deepEqual([empty.notes, empty.login.username, empty.login.password, empty.login.totp, empty.login.uris], [null, null, null, null, []], 'nothing empty is encrypted');
+    assert.ok(C.isCipher(JSON.stringify(c)) && !C.isCipher(await V.encrypt('x', uk)));
+});
+
+test('the server keeps a cipher only when every text is encrypted and its type is the kind', async () => {
+    const ctx = await boot();
+    try {
+        const call = async (method, url, json) => { const r = await ctx.request(method, url, { user: SUBJECT, json }); const t = await r.text(); return { status: r.status, body: t ? JSON.parse(t) : null }; };
+        const mk = await V.makeMasterKey('pw', 'owner@openvibe.network', { iterations: 100000 });
+        const uk = V.makeUserKey();
+        assert.equal((await call('POST', '/api/v1/vault', { salt: 'owner@openvibe.network', kdf: { iterations: 100000 }, protected_key: await V.protectUserKey(uk, mk), auth_hash: await V.authHash(mk, 'pw') })).status, 201);
+        const login = await C.toCipher(V, 'login', { name: 'Example', uris: ['https://example.com'], username: 'ada', password: 'secret' }, uk);
+        const made = await call('POST', '/api/v1/vault/items', { type: 'login', data: JSON.stringify(login) });
+        assert.equal(made.status, 201, JSON.stringify(made.body));
+        const leak = JSON.parse(JSON.stringify(login)); leak.login.password = 'secret';
+        const refused = await call('POST', '/api/v1/vault/items', { type: 'login', data: JSON.stringify(leak) });
+        assert.deepEqual([refused.status, refused.body.code], [400, 'vault.bad_data'], 'a password in the clear is refused');
+        assert.match(refused.body.detail || refused.body.error || '', /password must be encrypted/);
+        assert.equal((await call('POST', '/api/v1/vault/items', { type: 'note', data: JSON.stringify(login) })).body.code, 'vault.bad_data', 'its type must be the kind');
+        assert.equal((await call('POST', '/api/v1/vault/items', { type: 'login', data: '{"v":2,"type":1,"name":"plain"}' })).body.code, 'vault.bad_data');
+        // A v1 item written again as v2 (what the page does at unlock).
+        const v1 = (await call('POST', '/api/v1/vault/items', { type: 'login', data: await V.encrypt(JSON.stringify({ v: 1, name: 'Old', password: 'x' }), uk) })).body.item;
+        const v2 = await call('PUT', `/api/v1/vault/items/${v1.id}`, { data: JSON.stringify(await C.toCipher(V, 'login', { name: 'Old', password: 'x' }, uk)), revision: v1.revision });
+        assert.equal(v2.status, 200, JSON.stringify(v2.body));
+        assert.ok(C.isCipher(v2.body.item.data));
+        const sync = (await call('GET', '/api/v1/vault/sync')).body;
+        const opened = await Promise.all(sync.items.map((it) => (C.isCipher(it.data) ? C.fromCipher(V, it.data, uk) : null)));
+        assert.deepEqual(opened.filter(Boolean).map((r) => r.name).sort(), ['Example', 'Old']);
+    } finally { await ctx.close(); }
+});
