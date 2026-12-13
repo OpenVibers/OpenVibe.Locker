@@ -44,6 +44,8 @@ async function createApp(options = {}) {
     app.use('/internal/events', accountData.consumer({ secrets: [config.eventsSecret].filter(Boolean),
         send: options.sendAccountData || (config.clientSecret ? createNetworkSender({ networkInternalUrl: config.networkInternalUrl, clientId: config.clientId, clientSecret: config.clientSecret })
             : async () => { throw new Error('Account delivery is not configured.'); }) }));
+    // Bitwarden's own apps on a vault (plan §11 step 3b): their bearer, no cookie, before Locker's sign-in and same-site rule.
+    app.use(require('./bitwarden').bitwardenRouter({ db, vault, config, now: options.now }));
     app.use('/api/v1/companion', require('./companion').companionRouter({ network, service }));
     // The shared navbar's Dock and Alerts read the person's Network places with their token. Locker keeps the session
     // cookie HTTP-only (httpOnlyAccess), so the navbar asks for it here, same-origin only and never cached (as Cam does).

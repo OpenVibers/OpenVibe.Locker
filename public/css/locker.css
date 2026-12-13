@@ -58,3 +58,11 @@ html[data-theme-mode=dark] .art-caption{color:#aecb9b}html[data-theme-mode=light
 html[data-ov-motion=off] .vault-row,html[data-ov-motion=off] .vault-form{animation:none}
 @media (pointer:coarse){.vault .vault-chip,.vault .vault-acts button,.vault .vault-acts .button,.vault .vault-quick{min-height:44px}}
 @media (max-width:700px){.vault-search{flex-basis:100%}.vault-bar .vault-add{flex:1 1 auto}.vault-trash{margin-left:0}}
+
+/* Bitwarden's apps (plan §11 step 3b, 12-13): a panel under the list, the steps to point an app here, the password and one button. */
+.vault-bw { display: grid; gap: 10px; margin-top: 16px; }
+.vault-bw h2 { margin: 0; font-size: 1.05rem; }
+.vault-bw p { margin: 0; color: var(--text-secondary, #a8b3c4); }
+.vault-bw-how { margin: 0; padding-left: 20px; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.vault-bw-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.vault-bw-form .vault-field { flex: 1 1 220px; min-width: 0; }

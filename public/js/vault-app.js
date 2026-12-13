@@ -268,6 +268,45 @@
         if (st.editing) drawEditor(editor);
         drawList(list);
         drawOld();
+        drawBitwarden();
+    }
+
+    // ── Bitwarden's own apps (plan §11 step 3b): the browser extension, the phone and desktop apps and the CLI, pointed
+    // at this site. Off until you turn it on with your vault password (it lets an app sign in with that password). ──
+    function drawBitwarden() {
+        if (!st.vault) return;
+        const on = !!st.vault.bitwarden_apps;
+        const box = el('section', 'panel vault-bw');
+        box.append(el('h2', null, "Bitwarden's apps"));
+        if (on) {
+            const how = el('ol', 'vault-bw-how');
+            how.append(el('li', null, 'In the app, before signing in, choose Self-hosted (the server setting).'),
+                el('li', null, `Server URL: ${location.origin}`),
+                el('li', null, `Email: ${st.vault.salt}, and this vault's password.`));
+            box.append(el('p', null, 'On: the browser extension, the phone and desktop apps and the command line can open this vault. Everything stays encrypted on your devices.'), how);
+        } else {
+            box.append(el('p', null, "Use Bitwarden's browser extension, phone and desktop apps with this vault. Off until you turn it on: it lets an app sign in with your vault password."));
+        }
+        const pw = secretInput({ autocomplete: 'current-password', 'aria-label': 'Your vault password' });
+        const f = field('Your vault password', pw, on ? 'To turn it off. Apps signed in are signed out.' : 'To turn it on.');
+        const go = el('button', on ? 'ovl-btn is-quiet' : 'ovl-btn is-primary', on ? 'Turn off' : 'Turn on', { type: 'button' });
+        const form = el('form', 'vault-bw-form');
+        form.append(f.wrap, go);
+        form.addEventListener('submit', (e) => { e.preventDefault(); go.click(); });
+        go.addEventListener('click', async () => {
+            if (!pw.value) { pw.focus(); return; }
+            const done = busy(go, on ? 'Turning off…' : 'Turning on…');
+            try {
+                const mk = await V.makeMasterKey(pw.value, st.vault.salt, st.vault.kdf);
+                const out = await api('/api/v1/vault/bitwarden', { method: 'PUT', json: { on: !on, auth_hash: await V.authHash(mk, pw.value) } });
+                pw.value = '';
+                st.vault = Object.assign({}, st.vault, out.vault);
+                say(on ? "Bitwarden's apps are off and signed out." : "Bitwarden's apps can open this vault now.");
+                draw();
+            } catch (err) { done(); say(err.code === 'vault.wrong_password' ? 'That is not this vault\'s password.' : err.message, true); }
+        });
+        box.append(form);
+        mount.append(box);
     }
 
     function drawList(list) {
