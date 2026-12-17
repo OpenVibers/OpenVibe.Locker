@@ -27,6 +27,30 @@ test('llms.txt and llms-full.txt describe the public pages', async () => {
     assert.ok(!text.includes('/passwords'), 'no signed-in page is in the full text');
 });
 
+test('agent discovery preserves the old shape and advertises only served endpoints', async () => {
+    const request = (path) => t.request('GET', path, { user: null });
+    const response = await request('/.well-known/agent.json');
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /^application\/json/);
+    const manifest = await response.json();
+    const legacy = require('../public/.well-known/agent.json');
+    for (const [key, value] of Object.entries(legacy)) assert.deepEqual(manifest[key], value, key);
+    assert.equal(manifest.id, 'locker');
+    assert.equal(manifest.home, legacy.url);
+    assert.equal(manifest.purpose, legacy.description);
+    assert.equal(manifest.docs, legacy.documentation);
+    assert.deepEqual(manifest.policy.auth, ['bearer', 'none']);
+    assert.ok(!('mcp' in manifest));
+    const docs = await request(new URL(manifest.docs).pathname);
+    assert.equal(docs.status, 200);
+    assert.match(docs.headers.get('content-type'), /^text\/html/);
+    const spec = await request(new URL(manifest.openapi).pathname);
+    assert.equal(spec.status, 200);
+    assert.ok((await spec.json()).paths['/api/v1/files'].get);
+    assert.equal((await request(new URL(manifest.api).pathname)).status, 401, 'advertised file API remains private');
+    assert.equal((await request('/passwords.md')).status, 404, 'discovery does not make a private Markdown surface');
+});
+
 test('the security policy lets an avatar from openvibe.media show in img-src', async () => {
     const csp = (await t.request('GET', '/', { user: null })).headers.get('content-security-policy') || '';
     assert.match(csp, /img-src[^;]*https:\/\/openvibe\.media(?:[ ;]|$)/, csp);
