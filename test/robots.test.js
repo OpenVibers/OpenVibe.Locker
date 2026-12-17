@@ -17,10 +17,12 @@ const { boot } = require('./helpers');
         assert.strictEqual(r.status, 200);
         assert.match(r.headers.get('content-type') || '', /text\/plain/);
         assert.match(text, /^Content-Signal: search=yes, ai-input=yes, ai-train=yes$/m, 'the content signals');
-        assert.match(text, /^Allow: \/\$$/m, 'the home');
-        assert.match(text, /^Allow: \/docs$/m, 'the docs');
-        assert.match(text, /^Disallow: \/$/m, 'everything private stays out');
+        assert.match(text, /^User-agent: \*$/m, 'every crawler');
+        assert.match(text, /^Allow: \/$/m, 'the whole site');
+        assert.ok(!/^Disallow:/m.test(text), 'nothing refused');
         assert.match(text, /^Sitemap: .+\/sitemap\.xml$/m, 'the sitemap');
+        const sm = await (await fetch(`${ctx.base}/sitemap.xml`)).text();
+        assert.ok(sm.includes('<loc>') && sm.includes('/passwords</loc>'), 'the public vault page is in the sitemap');
         console.log('robots: the route answers through the whole app, with the content signals: passed');
     } finally {
         await ctx.close();
