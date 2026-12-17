@@ -17,6 +17,9 @@ const { createUploads, SINGLE_LIMIT } = require('./uploads');
 const { createAccountDataForLocker } = require('./account-data');
 const { fail, wrap } = require('./errors');
 const { createVault, vaultRoutes } = require('./vault');
+const agent = require('openvibe-shared/agent-layer');
+const { descriptor, legacy } = require('./agent-descriptor');
+const agentCard = { ...legacy, ...agent.agentManifest(descriptor) };
 async function createApp(options = {}) {
     const config = options.config || require('./config').load();
     const db = options.db || await openDb(config);
@@ -205,6 +208,9 @@ async function createApp(options = {}) {
     // browser sweep found it answering 404 here).
     release.mount(app, { registry: metrics.registry });
     app.use('/shared', require('openvibe-shared/serve').handler());
+    // Preserve older discovery clients; do not generate twins of private pages.
+    app.get('/.well-known/agent.json', (_req, res) => res.json(agentCard));
+    agent.mount(app, { descriptor, auto: false });
     app.use(express.static(path.join(__dirname, '..', 'public'), { index: false, maxAge: '1h' }));
     app.use(require('./pages').createPages({ config }));
     app.use((err, _req, res, _next) => {
