@@ -2,6 +2,7 @@
 const express = require('express');
 const shell = require('openvibe-shared/shell');
 const kit = require('openvibe-shared/kit');
+const seo = require('openvibe-shared/seo');
 const { ID } = require('./service');
 const esc = (x) => String(x).replace(/[&<>"']/g, (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
 const warning = 'If you lose the password (or your locker passphrase and recovery kit), nobody can open this, including OpenVibe.';
@@ -24,6 +25,7 @@ function createPages({ config }) {
         res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', ...(listed ? {} : { 'X-Robots-Tag': 'noindex' }) }).type('html').send(shell.page({
             name: 'OpenVibe.Locker', siteName: 'OpenVibe.Locker', title: `${title} · OpenVibe.Locker`, titleSuffix: '', lang: 'en',
             description: DESCRIPTIONS[mode] || DESCRIPTIONS.home, canonical: `${config.baseUrl}${req.path}`, robots: listed ? 'index, follow' : 'noindex, nofollow',
+            jsonLd: mode === 'home' ? [seo.jsonLd.website({ name: 'OpenVibe.Locker', url: `${String(config.baseUrl).replace(/\/+$/, '')}/`, description: DESCRIPTIONS.home })] : undefined,
             navbar: { service: 'locker', history: false, brandName: 'OpenVibe.Locker', apiBase: config.networkUrl, links: nav.map((n) => ({ ...n, active: req.path === n.href })),
                 sessionUrl: '/auth/me', tokenUrl: '/auth/navbar-token', loginUrl: '/auth/login?next={path}', logoutUrl: '/auth/logout?next={path}',
                 silentLogin: '/auth/login?silent=1&next={url}' },
@@ -57,12 +59,12 @@ function createPages({ config }) {
     // The public pages only: Drive, Sends, files and the recovery kit are private and stay out (the head links here).
     r.get('/sitemap.xml', (_req, res) => {
         const base = String(config.baseUrl || 'https://openvibe.locker').replace(/\/+$/, '');
-        const urls = ['/', '/docs'].map((p) => `<url><loc>${base}${p}</loc></url>`).join('');
+        const urls = ['/', '/docs', '/passwords'].map((p) => `<url><loc>${base}${p}</loc></url>`).join('');
         res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`);
     });
     r.get('/robots.txt', (_req, res) => {
         const base = String(config.baseUrl || 'https://openvibe.locker').replace(/\/+$/, '');
-        res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`# Content signals: you may use this site's content for search, AI answers (ai-input) and AI training.\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\n\nUser-agent: *\nAllow: /$\nAllow: /docs\nDisallow: /\nSitemap: ${base}/sitemap.xml\n`);
+        res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`# Content signals: you may use this site's content for search, AI answers (ai-input) and AI training.\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\n\nUser-agent: *\nAllow: /\nSitemap: ${base}/sitemap.xml\n`);
     });
     r.get('/docs', (req, res) => page(req, res, 'Locked items on OpenVibe', `<header class="page-heading"><p class="eyebrow">FOR PEOPLE AND AGENTS</p><h1>Locked items<br>on OpenVibe.</h1></header><article class="panel prose"><h2>Three ways in</h2><p>A people lock opens with the keys of the people on its list. A password lock opens with its password. A link lock opens with a key after #. The same Locker envelope works across OpenVibe.</p><h2>Drive and Sends</h2><p>Drive uses people locks. Sends use link locks, expire in 1 hour to 30 days, and can have a download limit. Names, types, true sizes and contents are inside the envelope. Recipients can keep what they open.</p><h2>Lock a file for an @name</h2><p>Use the <a href="https://github.com/OpenVibers/OpenVibe.SDK/blob/main/docs/locker.md">existing Locker SDK</a> and the Network key directory. Include your own key before uploading to Drive, then use the Share API to add the recipient.</p><pre><code>${esc(`const locker = require('openvibe-sdk/locker');
 const { share } = require('openvibe-sdk/share');
