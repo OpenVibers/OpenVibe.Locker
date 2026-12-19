@@ -144,6 +144,6 @@ Run `node --test test/companion.test.js` for isolation and ciphertext-only check
 
 <!-- versions:start -->
 - openvibe-contracts: v0.477.0
-- openvibe-sdk: v0.221.0
+- openvibe-sdk: v0.227.0
 - openvibe-shared: v4.468.0
 <!-- versions:end -->
