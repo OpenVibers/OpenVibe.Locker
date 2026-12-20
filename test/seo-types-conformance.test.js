@@ -46,8 +46,10 @@ const jsonLdTypes = (html) => [...html.matchAll(/<script type="application\/ld\+
             assert.ok(html.includes(`<link rel="canonical" href="${page.url}">`), `${path}: described canonical`);
             assert.equal((html.match(/<link rel="canonical"/g) || []).length, 1, `${path}: one canonical`);
             assert.ok(html.includes('<meta name="robots" content="index, follow">'), `${path}: public robots`);
+            assert.ok(html.includes(`<meta property="og:type" content="${mode === 'docs' ? 'article' : 'website'}">`), `${path}: described Open Graph type`);
             for (const type of types) assert.ok(jsonLdTypes(html).includes(type), `${path}: ${type} JSON-LD`);
             const link = r.headers.get('link') || '';
+            assert.ok(link.includes(`<${page.url}>; rel="canonical"`), `${path}: Link canonical`);
             assert.ok(link.includes(`<${page.url === 'https://openvibe.locker/' ? 'https://openvibe.locker/index.md' : `${page.url}.md`}>; rel="alternate"; type="text/markdown"`), `${path}: Link twin`);
             assert.ok(link.includes('</llms.txt>; rel="describedby"'), `${path}: Link llms`);
             assert.ok(html.includes(`<link rel="alternate" type="text/markdown" href="${page.url === 'https://openvibe.locker/' ? 'https://openvibe.locker/index.md' : `${page.url}.md`}">`), `${path}: head twin link`);
@@ -57,8 +59,53 @@ const jsonLdTypes = (html) => [...html.matchAll(/<script type="application\/ld\+
             assert.match(twin.headers.get('content-type') || '', /^text\/markdown/);
             const md = await twin.text();
             assert.ok(md.startsWith('---\n') && md.includes(`canonical: "${page.url}"`), `${path}: twin front matter`);
-            assert.ok(md.includes('## For AI agents') || md.includes('For AI agents'), `${path}: twin names the agent block`);
+            assert.ok(md.includes('## For AI agents'), `${path}: twin names the agent block`);
+            assert.ok(md.includes('not offered for training') && !md.includes('rest of OpenVibe.Locker') && !md.includes('Every page as Markdown'),
+                `${path}: agent welcome scopes training and Markdown to these public pages`);
         }
+
+        // One canonical across GET/HEAD, Accept, .md, query and trailing-slash variants; tracking aliases do not
+        // advertise themselves in HTML or Markdown.
+        const docsUrl = PAGES.docs.url, homeUrl = PAGES.home.url;
+        for (const [variant, url, markdown] of [
+            ['/docs/?utm_source=test', docsUrl, false],
+            ['/docs?utm_source=test', docsUrl, false],
+            ['/index.html?utm_campaign=x', homeUrl, false],
+            ['/docs.md?utm_source=test', docsUrl, true],
+            ['/docs?format=markdown&utm_source=test', docsUrl, true],
+            ['/docs/?utm_source=test', docsUrl, true],
+            ['/index.md?utm_source=test', homeUrl, true],
+            ['/?utm_source=test', homeUrl, true],
+        ]) {
+            const headers = markdown ? { Accept: 'text/markdown' } : { Accept: 'text/html' };
+            const r = await fetch(`${ctx.base}${variant}`, { headers });
+            assert.equal(r.status, 200, variant);
+            const type = r.headers.get('content-type') || '';
+            if (markdown) {
+                assert.match(type, /^text\/markdown/, `${variant}: markdown variant`);
+                const md = await r.text();
+                assert.ok(md.includes(`canonical: "${url}"`), `${variant}: canonical front matter is described URL`);
+            } else {
+                assert.match(type, /^text\/html/, `${variant}: HTML variant`);
+                const html = await r.text();
+                assert.ok(html.includes(`<link rel="canonical" href="${url}">`), `${variant}: HTML canonical is described URL`);
+                assert.ok(!html.includes('utm_source') && !html.includes('utm_campaign'), `${variant}: tracking alias not advertised`);
+            }
+            const link = r.headers.get('link') || '';
+            assert.ok(link.includes(`<${url}>; rel="canonical"`), `${variant}: Link canonical is described URL`);
+            const head = await fetch(`${ctx.base}${variant}`, { method: 'HEAD', headers });
+            assert.equal(head.status, 200, `${variant}: HEAD`);
+            assert.ok((head.headers.get('link') || '').includes(`<${url}>; rel="canonical"`), `${variant}: HEAD Link canonical`);
+        }
+
+        // The public Markdown scope is home and docs only: legal pages keep their HTML pages but gain no twins.
+        for (const path of ['/terms.md', '/privacy.md', '/dmca.md', '/refunds.md', '/contact.md', '/how-it-works.md', '/stats.md']) {
+            const r = await fetch(`${ctx.base}${path}`);
+            assert.equal(r.status, 404, `${path}: legal page has no Markdown twin`);
+        }
+        const legal = await fetch(`${ctx.base}/terms`, { headers: { Accept: 'text/markdown' } });
+        assert.equal(legal.status, 200);
+        assert.match(legal.headers.get('content-type') || '', /^text\/html/, 'legal pages are not turned into Markdown twins');
 
         // Private pages: noindex HTML and no public twin.
         for (const path of ['/drive', '/passwords']) {
@@ -76,8 +123,9 @@ const jsonLdTypes = (html) => [...html.matchAll(/<script type="application\/ld\+
         assert.equal(sm.status, 200);
         const xml = await sm.text();
         assert.ok(xml.includes('<loc>https://openvibe.locker/</loc>') && xml.includes('<loc>https://openvibe.locker/docs</loc>'), 'sitemap uses the described URLs');
+        assert.ok(!xml.includes('/passwords</loc>'), 'sitemap omits the private noindex vault page');
         const robots = await (await fetch(`${ctx.base}/robots.txt`)).text();
         assert.ok(robots.includes('https://openvibe.locker/.well-known/agent.json') && robots.includes('https://openvibe.network/agents'), 'robots points agents to discovery');
-        console.log('seo-types conformance: Locker home and docs described once, twins public only: passed');
+        console.log('seo-types conformance: Locker home and docs described once, canonical variants, scoped twins and legal/private exclusions: passed');
     } finally { await ctx.close(); }
 })().catch((e) => { console.error(e); process.exit(1); });

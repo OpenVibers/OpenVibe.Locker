@@ -22,7 +22,8 @@ const { boot } = require('./helpers');
         assert.ok(!/^Disallow:/m.test(text), 'nothing refused');
         assert.match(text, /^Sitemap: .+\/sitemap\.xml$/m, 'the sitemap');
         const sm = await (await fetch(`${ctx.base}/sitemap.xml`)).text();
-        assert.ok(sm.includes('<loc>') && sm.includes('/passwords</loc>'), 'the public vault page is in the sitemap');
+        assert.ok(sm.includes('<loc>') && sm.includes('/docs</loc>'), 'the public docs page is in the sitemap');
+        assert.ok(!sm.includes('/passwords</loc>'), 'a noindex private vault page is not in the sitemap');
         console.log('robots: the route answers through the whole app, with the content signals: passed');
     } finally {
         await ctx.close();
