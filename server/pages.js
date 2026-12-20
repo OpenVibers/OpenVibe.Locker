@@ -3,6 +3,7 @@ const express = require('express');
 const shell = require('openvibe-shared/shell');
 const kit = require('openvibe-shared/kit');
 const seo = require('openvibe-shared/seo');
+const seoPages = require('./seo-pages');
 const { ID } = require('./service');
 const esc = (x) => String(x).replace(/[&<>"']/g, (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
 const warning = 'If you lose the password (or your locker passphrase and recovery kit), nobody can open this, including OpenVibe.';
@@ -12,20 +13,22 @@ const report = `<form id="report-form" class="report"><label>Report this item<se
 function createPages({ config }) {
     const r = express.Router();
     const nav = [{ label: 'Locker', href: '/' }, { label: 'Drive', href: '/drive' }, { label: 'Passwords', href: '/passwords' }, { label: 'Sends', href: '/sends' }, { label: 'Recovery kit', href: '/recovery' }, { label: 'Docs', href: '/docs' }];
-    // The home and the docs are public (robots.txt allows them and the sitemap lists them); every other page is private
-    // and stays out of search (the network SEO crawl of 2026-11-21 found the two listed pages marked noindex).
-    const PUBLIC = new Set(['home', 'docs']);
-    const DESCRIPTIONS = {
-        home: 'Your files, passwords and private sends, locked on your device before they leave it. Private by math: OpenVibe stores only encrypted bytes.',
-        docs: 'How Locker locks work for people and agents: people, password and link locks, Drive and Sends, and locking a file for an @name with the SDK.',
-    };
+    // The home and the docs are the public pages (server/seo-pages.js describes them once for head, JSON-LD, twin
+    // links and the sitemap); every other page is private and stays out of search (the network SEO crawl of
+    // 2026-11-21 found the two listed pages marked noindex).
     function page(req, res, title, body, mode, id = '') {
         const boot = JSON.stringify({ network: config.networkUrl, mode, id }).replaceAll('<', '\\u003c');
-        const listed = PUBLIC.has(mode);
+        const described = seoPages.pageOf(mode);
+        const listed = !!described;
+        if (listed) res.set('Link', described.linkHeader);
         res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', ...(listed ? {} : { 'X-Robots-Tag': 'noindex' }) }).type('html').send(shell.page({
-            name: 'OpenVibe.Locker', siteName: 'OpenVibe.Locker', title: `${title} · OpenVibe.Locker`, titleSuffix: '', lang: 'en',
-            description: DESCRIPTIONS[mode] || DESCRIPTIONS.home, canonical: `${config.baseUrl}${req.path}`, robots: listed ? 'index, follow' : 'noindex, nofollow',
-            jsonLd: mode === 'home' ? [seo.jsonLd.website({ name: 'OpenVibe.Locker', url: `${String(config.baseUrl).replace(/\/+$/, '')}/`, description: DESCRIPTIONS.home })] : undefined,
+            name: 'OpenVibe.Locker', siteName: 'OpenVibe.Locker', lang: 'en',
+            title: described ? described.title : `${title} · OpenVibe.Locker`, titleSuffix: described ? ' · OpenVibe.Locker' : '',
+            description: described ? described.answer : seoPages.pageOf('home').answer,
+            canonical: described ? described.url : `${config.baseUrl}${req.path}`,
+            robots: listed ? 'index, follow' : 'noindex, nofollow',
+            jsonLd: described ? described.jsonLd : undefined,
+            agentLayer: listed, llms: '/llms.txt',
             navbar: { service: 'locker', history: false, brandName: 'OpenVibe.Locker', apiBase: config.networkUrl, links: nav.map((n) => ({ ...n, active: req.path === n.href })),
                 sessionUrl: '/auth/me', tokenUrl: '/auth/navbar-token', loginUrl: '/auth/login?next={path}', logoutUrl: '/auth/logout?next={path}',
                 silentLogin: '/auth/login?silent=1&next={url}' },
@@ -58,13 +61,13 @@ function createPages({ config }) {
     r.get('/staff', (req, res) => page(req, res, 'Reports', '<header class="page-heading"><p class="eyebrow">MODERATION</p><h1>Reports</h1><p>Review reports by item and account. Encrypted content stays private.</p></header><section class="panel"><div id="reports"></div></section>', 'staff'));
     // The public pages only: Drive, Sends, files and the recovery kit are private and stay out (the head links here).
     r.get('/sitemap.xml', (_req, res) => {
-        const base = String(config.baseUrl || 'https://openvibe.locker').replace(/\/+$/, '');
-        const urls = ['/', '/docs', '/passwords'].map((p) => `<url><loc>${base}${p}</loc></url>`).join('');
-        res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`);
+        // The public pages come from their one seo-types description; /passwords stays listed as before.
+        const entries = seoPages.sitemapEntries().concat([{ loc: 'https://openvibe.locker/passwords' }]);
+        res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(seo.sitemapXml(entries));
     });
     r.get('/robots.txt', (_req, res) => {
         const base = String(config.baseUrl || 'https://openvibe.locker').replace(/\/+$/, '');
-        res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`# Content signals: you may use this site's content for search, AI answers (ai-input) and AI training.\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\n\nUser-agent: *\nAllow: /\nSitemap: ${base}/sitemap.xml\n`);
+        res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`# Content signals: you may use this site's content for search, AI answers (ai-input) and AI training.\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\n\nUser-agent: *\nAllow: /\nSitemap: ${base}/sitemap.xml\n\n# Agent manifest: https://openvibe.locker/.well-known/agent.json\n# MCP discovery: https://openvibe.locker/.well-known/mcp.json\n# Network front door for agents: https://openvibe.network/agents\n`);
     });
     r.get('/docs', (req, res) => page(req, res, 'Locked items on OpenVibe', `<header class="page-heading"><p class="eyebrow">FOR PEOPLE AND AGENTS</p><h1>Locked items<br>on OpenVibe.</h1></header><article class="panel prose"><h2>Three ways in</h2><p>A people lock opens with the keys of the people on its list. A password lock opens with its password. A link lock opens with a key after #. The same Locker envelope works across OpenVibe.</p><h2>Drive and Sends</h2><p>Drive uses people locks. Sends use link locks, expire in 1 hour to 30 days, and can have a download limit. Names, types, true sizes and contents are inside the envelope. Recipients can keep what they open.</p><h2>Lock a file for an @name</h2><p>Use the <a href="https://github.com/OpenVibers/OpenVibe.SDK/blob/main/docs/locker.md">existing Locker SDK</a> and the Network key directory. Include your own key before uploading to Drive, then use the Share API to add the recipient.</p><pre><code>${esc(`const locker = require('openvibe-sdk/locker');
 const { share } = require('openvibe-sdk/share');
