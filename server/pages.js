@@ -55,18 +55,23 @@ function createPages({ config }) {
             '- **Whole network for agents:** https://openvibe.network/llms.txt',
         ].join('\n');
     }
+    function normalizedPublicPath(url) {
+        const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : '/';
+        return path.toLowerCase();
+    }
     function publicTarget(req) {
         if (!['GET', 'HEAD'].includes(req.method)) return null;
         let url;
         try { url = new URL(req.url, 'https://openvibe.locker'); } catch { return null; }
-        const trimmed = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : '/';
+        const trimmed = normalizedPublicPath(url);
         if (trimmed === '/' || trimmed === '/index.html' || trimmed === '/index.md') return 'home';
         if (trimmed === '/docs' || trimmed === '/docs.html' || trimmed === '/docs.md') return 'docs';
         return null;
     }
     function servePublic(req, res, mode, title, body) {
         const url = new URL(req.url, 'https://openvibe.locker');
-        const named = url.pathname.endsWith('.md') || url.searchParams.get('format') === 'markdown';
+        const trimmed = normalizedPublicPath(url);
+        const named = trimmed.endsWith('.md') || String(url.searchParams.get('format') || '').toLowerCase() === 'markdown';
         const wantsMarkdown = named || Boolean(req.headers.accept && req.accepts(['html', 'text/markdown']) === 'text/markdown');
         const { html, described } = renderPage(req, title, body, mode);
         // The canonical and twin Link header always name the described public URL, whatever tracking query,
@@ -123,7 +128,7 @@ function createPages({ config }) {
     });
     r.get('/robots.txt', (_req, res) => {
         const base = String(config.baseUrl || 'https://openvibe.locker').replace(/\/+$/, '');
-        res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`# Content signals: you may use this site's content for search, AI answers (ai-input) and AI training.\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\n\nUser-agent: *\nAllow: /\nSitemap: ${base}/sitemap.xml\n\n# Agent manifest: https://openvibe.locker/.well-known/agent.json\n# MCP discovery: https://openvibe.locker/.well-known/mcp.json\n# Network front door for agents: https://openvibe.network/agents\n`);
+        res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`# Content signals: search and AI answers (ai-input) are allowed; AI training is not permitted site-wide.\n# Only the public home and Docs Markdown twins (which carry their own Content-Signal: ai-train=yes) are offered for training; private Locker pages, files, passwords and Sends are not.\nContent-Signal: search=yes, ai-input=yes, ai-train=no\n\nUser-agent: *\nAllow: /\nSitemap: ${base}/sitemap.xml\n\n# Agent manifest: https://openvibe.locker/.well-known/agent.json\n# MCP discovery: https://openvibe.locker/.well-known/mcp.json\n# Network front door for agents: https://openvibe.network/agents\n`);
     });
     const DOCS_BODY = `<header class="page-heading"><p class="eyebrow">FOR PEOPLE AND AGENTS</p><h1>Locked items<br>on OpenVibe.</h1></header><article class="panel prose"><h2>Three ways in</h2><p>A people lock opens with the keys of the people on its list. A password lock opens with its password. A link lock opens with a key after #. The same Locker envelope works across OpenVibe.</p><h2>Drive and Sends</h2><p>Drive uses people locks. Sends use link locks, expire in 1 hour to 30 days, and can have a download limit. Names, types, true sizes and contents are inside the envelope. Recipients can keep what they open.</p><h2>Lock a file for an @name</h2><p>Use the <a href="https://github.com/OpenVibers/OpenVibe.SDK/blob/main/docs/locker.md">existing Locker SDK</a> and the Network key directory. Include your own key before uploading to Drive, then use the Share API to add the recipient.</p><pre><code>${esc(`const locker = require('openvibe-sdk/locker');
 const { share } = require('openvibe-sdk/share');

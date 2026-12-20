@@ -98,6 +98,43 @@ const jsonLdTypes = (html) => [...html.matchAll(/<script type="application\/ld\+
             assert.ok((head.headers.get('link') || '').includes(`<${url}>; rel="canonical"`), `${variant}: HEAD Link canonical`);
         }
 
+        // Casing, slash, tracking, named/query and GET/HEAD variants all share one canonical and one representation.
+        for (const [variant, url, markdown] of [
+            ['/DOCS', docsUrl, false], ['/Docs/', docsUrl, false], ['/DOCS/?utm_source=test', docsUrl, false],
+            ['/DOCS.MD', docsUrl, true], ['/Docs.MD/', docsUrl, true], ['/DOCS/?format=markdown', docsUrl, true],
+            ['/INDEX.HTML', homeUrl, false], ['/Index.html/?utm_campaign=x', homeUrl, false],
+            ['/INDEX.MD', homeUrl, true], ['/Index.md/', homeUrl, true], ['/INDEX.MD?utm_source=test', homeUrl, true],
+        ]) {
+            const headers = { Accept: 'text/html' };
+            const res = await fetch(`${ctx.base}${variant}`, { headers });
+            assert.equal(res.status, 200, `${variant}: status`);
+            const type = res.headers.get('content-type') || '';
+            if (markdown) {
+                assert.match(type, /^text\/markdown/, `${variant}: named twin wins over Accept`);
+                const md = await res.text();
+                assert.ok(md.includes(`canonical: "${url}"`), `${variant}: canonical front matter`);
+                assert.ok(!md.includes('utm_'), `${variant}: tracking query not advertised`);
+            } else {
+                assert.match(type, /^text\/html/, `${variant}: HTML representation`);
+                const html = await res.text();
+                assert.ok(html.includes(`<link rel="canonical" href="${url}">`), `${variant}: canonical head`);
+                assert.ok(!html.includes('utm_'), `${variant}: tracking query not advertised`);
+            }
+            assert.ok((res.headers.get('link') || '').includes(`<${url}>; rel="canonical"`), `${variant}: Link canonical`);
+            const head = await fetch(`${ctx.base}${variant}`, { method: 'HEAD', headers: { Accept: 'text/html' } });
+            assert.equal(head.status, 200, `${variant}: HEAD status`);
+            assert.equal(head.headers.get('content-type'), type, `${variant}: HEAD representation`);
+            assert.ok((head.headers.get('link') || '').includes(`<${url}>; rel="canonical"`), `${variant}: HEAD Link canonical`);
+        }
+
+        for (const [variant, url] of [['/DOCS', docsUrl], ['/Docs/?utm_source=test', docsUrl], ['/INDEX.HTML', homeUrl], ['/', homeUrl]]) {
+            const res = await fetch(`${ctx.base}${variant}`, { headers: { Accept: 'text/markdown' } });
+            assert.equal(res.status, 200, `${variant}: Accept markdown status`);
+            assert.match(res.headers.get('content-type') || '', /^text\/markdown/, `${variant}: Accept negotiation`);
+            const md = await res.text();
+            assert.ok(md.includes(`canonical: "${url}"`), `${variant}: Accept markdown canonical`);
+        }
+
         // The public Markdown scope is home and docs only: legal pages keep their HTML pages but gain no twins.
         for (const path of ['/terms.md', '/privacy.md', '/dmca.md', '/refunds.md', '/contact.md', '/how-it-works.md', '/stats.md']) {
             const r = await fetch(`${ctx.base}${path}`);
