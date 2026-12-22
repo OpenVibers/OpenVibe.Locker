@@ -16,13 +16,15 @@ const { boot } = require('./helpers');
         const text = await r.text();
         assert.strictEqual(r.status, 200);
         assert.match(r.headers.get('content-type') || '', /text\/plain/);
-        assert.match(text, /^Content-Signal: search=yes, ai-input=yes, ai-train=yes$/m, 'the content signals');
+        assert.match(text, /^Content-Signal: search=yes, ai-input=yes, ai-train=no$/m, 'the blanket training permission is aligned with the home/Docs-only statement');
+        assert.match(text, /Only the public home and Docs Markdown twins/, 'robots names the pages offered for training');
         assert.match(text, /^User-agent: \*$/m, 'every crawler');
         assert.match(text, /^Allow: \/$/m, 'the whole site');
         assert.ok(!/^Disallow:/m.test(text), 'nothing refused');
         assert.match(text, /^Sitemap: .+\/sitemap\.xml$/m, 'the sitemap');
         const sm = await (await fetch(`${ctx.base}/sitemap.xml`)).text();
-        assert.ok(sm.includes('<loc>') && sm.includes('/passwords</loc>'), 'the public vault page is in the sitemap');
+        assert.ok(sm.includes('<loc>') && sm.includes('/docs</loc>'), 'the public docs page is in the sitemap');
+        assert.ok(!sm.includes('/passwords</loc>'), 'a noindex private vault page is not in the sitemap');
         console.log('robots: the route answers through the whole app, with the content signals: passed');
     } finally {
         await ctx.close();

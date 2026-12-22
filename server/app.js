@@ -208,7 +208,8 @@ async function createApp(options = {}) {
     // browser sweep found it answering 404 here).
     release.mount(app, { registry: metrics.registry });
     app.use('/shared', require('openvibe-shared/serve').handler());
-    // Preserve older discovery clients; do not generate twins of private pages.
+    // Discovery endpoints come from the shared layer; the public Markdown twins themselves are served by pages.js
+    // with one canonical home/docs scope and canonical URLs (auto twins would also cover legal/other public pages).
     app.get('/.well-known/agent.json', (_req, res) => res.json(agentCard));
     agent.mount(app, { descriptor, auto: false });
     app.use(express.static(path.join(__dirname, '..', 'public'), { index: false, maxAge: '1h' }));
