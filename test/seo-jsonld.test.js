@@ -13,7 +13,7 @@ const { boot } = require('./helpers');
         assert.ok(types.includes('Organization'), 'Organization JSON-LD');
         const site = blocks.find((b) => [].concat(b['@type']).includes('WebSite'));
         assert.strictEqual(site.name, 'OpenVibe.Locker');
-        assert.match(site.url, /\/$/);
+        assert.match(site.url, /^https:\/\/openvibe\.locker\/?$/, 'the shared seo-types WebSite URL is the site origin');
         assert.ok(site.description && site.description.length > 20);
         console.log('seo: locker home WebSite and Organization JSON-LD: passed');
     } finally { await ctx.close(); }
