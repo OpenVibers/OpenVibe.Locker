@@ -69,3 +69,20 @@ html[data-ov-motion=off] .vault-row,html[data-ov-motion=off] .vault-form{animati
 
 /* 12-13 (UI note #669): the line under "Make your vault" that says Bitwarden's apps come next. */
 .vault-next { margin: 14px 0 0; font-size: .92em; opacity: .85; }
+/* A private paper sheet (plan 394): the preview is on screen only; the approved copy in .paper-print is all that prints. */
+.vault-sheet{display:grid;gap:12px;min-width:0}
+.vault-sheet h2,.vault-sheet .vault-sheet-lead{margin:0}
+.paper-sheet{display:grid;gap:12px;min-width:0;padding:18px;border:1px solid var(--lk-border);border-radius:14px;background:var(--lk-panel);color:var(--lk-text);overflow-wrap:anywhere}
+.paper-sheet h3{margin:2px 0 0;font-size:24px;line-height:1.2;color:var(--lk-text)}
+.paper-sheet p{margin:0;max-width:none}
+.paper-sheet .paper-sheet-brand,.paper-sheet .paper-sheet-label{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--lk-muted)}
+.paper-sheet .paper-sheet-who,.paper-sheet .paper-sheet-foot{font-size:14px;color:var(--lk-muted)}
+.paper-sheet-secret{display:grid;gap:6px;min-width:0;padding:12px 14px;border:1px solid var(--lk-border);border-radius:10px}
+.paper-sheet .paper-sheet-code{font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:800;font-size:clamp(18px,5vw,28px);line-height:1.35;color:var(--lk-text);white-space:pre-wrap;overflow-wrap:anywhere}
+/* Codes in fours by room on the page, not by an added space; a character paper would not show keeps its place with a label. */
+.paper-sheet-group+.paper-sheet-group{margin-inline-start:.6ch}
+.paper-sheet-mark{unicode-bidi:isolate}
+.paper-sheet-mark::after{content:"\27E8" attr(data-char) "\27E9";margin-inline:.15em;font-size:.5em;font-weight:600;letter-spacing:0;vertical-align:middle;color:var(--lk-muted)}
+.paper-sheet .paper-sheet-text{margin:0;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:15px;line-height:1.5;color:var(--lk-text);white-space:pre-wrap;word-break:break-word}
+.paper-print{display:none}
+@media print{html:has(.paper-print){color-scheme:light!important;background:Canvas!important}html:has(.paper-print) body{background:none!important}body:has(.paper-print)>:not(.paper-print){display:none!important}.paper-print{display:block;color-scheme:light}.paper-print .paper-sheet{border-color:GrayText;background:none;color:CanvasText}.paper-print .paper-sheet *,.paper-print .paper-sheet-mark::after{color:CanvasText}.paper-print .paper-sheet-code{font-size:30px}.vault-sheet-preview{display:none!important}}

@@ -11,8 +11,10 @@
     const openItem = async (data) => (C && C.isCipher(data) ? C.fromCipher(V, data, st.key) : JSON.parse(await V.decryptText(data, st.key)));
     const mount = document.getElementById('vault');
     if (!mount || !V || !window.crypto || !crypto.subtle) return;
-    const L = window.OVLocker;
-    const st = { vault: null, key: null, items: [], folders: [], filter: 'all', search: '', editing: null, salt: '', old: [], lockTimer: 0 };
+    const L = window.OVLocker, S = window.OVPaperSheet;
+    const st = { vault: null, key: null, items: [], folders: [], filter: 'all', search: '', editing: null, sheet: null, sheetView: null, salt: '', old: [], lockTimer: 0 };
+    // One gate for the page: an approval holds only for the preview on screen, and closing, editing or locking withdraws it.
+    const sheetGate = S ? S.gate() : null;
 
     // ── small helpers ────────────────────────────────────────────────────────
     function el(tag, cls, text, attrs) {
@@ -83,6 +85,7 @@
     function lock(why) {
         if (st.key) st.key.fill(0);
         st.key = null; st.items = []; st.folders = []; st.editing = null;
+        dropSheet();
         draw();
         if (why) say(why);
     }
@@ -142,6 +145,11 @@
 
     // ── drawing ──────────────────────────────────────────────────────────────
     function draw() {
+        // A redraw (a sync, a filter, Bitwarden's switch) leaves whoever is in the paper sheet where they were.
+        if (S && st.sheetView) return S.holdFocus(document, () => st.sheetView && st.sheetView.panel, drawNow);
+        drawNow();
+    }
+    function drawNow() {
         mount.replaceChildren();
         if (st.vault === undefined) { mount.append(el('p', 'vault-wait', 'Opening your vault…')); return; }
         if (!st.vault) return drawMake();
@@ -242,7 +250,7 @@
         const search = el('input', 'vault-search', null, { type: 'search', placeholder: 'Search your vault', 'aria-label': 'Search your vault', value: st.search, autocomplete: 'off' });
         search.addEventListener('input', () => { st.search = search.value; drawList(list); });
         const add = el('button', 'ovl-btn is-primary vault-add', 'Add', { type: 'button' });
-        add.addEventListener('click', () => { st.editing = { type: 'login', data: {} }; drawEditor(editor); editor.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+        add.addEventListener('click', () => { dropSheet(); st.editing = { type: 'login', data: {} }; drawEditor(editor); editor.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
         const lockBtn = el('button', 'ovl-btn is-quiet', 'Lock', { type: 'button' });
         lockBtn.addEventListener('click', () => lock('Your vault is locked.'));
         // Import: a Bitwarden JSON export, a CSV from any password manager, or authenticator otpauth:// links.
@@ -279,7 +287,8 @@
         const editor = el('div', 'vault-editor');
         const list = el('div', 'vault-list', null, { 'aria-live': 'polite' });
         mount.append(bar, chips, editor, list);
-        if (st.editing) drawEditor(editor);
+        if (st.editing) { if (st.sheet) dropSheet(); drawEditor(editor); }
+        else if (st.sheet) drawSheet(editor);
         drawList(list);
         drawOld();
         drawBitwarden();
@@ -372,7 +381,14 @@
             if (d.totp) act('Copy code', async () => { const c = await codeOf(d.totp); if (c) copy(c.code, 'Code'); else say('This two-factor secret is not valid.', true); });
             if (type === 'note' && d.notes) act('Copy note', () => copy(d.notes, 'Note'), 'primary');
             if (site && host) { const a = el('a', 'button', 'Open', { href: site, target: '_blank', rel: 'noopener noreferrer' }); acts.append(a); }
-            act('Edit', () => { st.editing = { id: it.row.id, revision: it.row.revision, type, data: Object.assign({}, d) }; draw(); const ed = mount.querySelector('.vault-editor'); if (ed) ed.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+            if (S && S.sheetOf(d, type)) {
+                act('Paper sheet', () => {
+                    st.editing = null; dropSheet(); st.sheet = { id: it.row.id }; draw();
+                    const v = st.sheetView;
+                    if (v) { v.panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); v.pw.focus({ preventScroll: true }); }
+                }).setAttribute('data-sheet', String(it.row.id));
+            }
+            act('Edit', () => { dropSheet(); st.editing = { id: it.row.id, revision: it.row.revision, type, data: Object.assign({}, d) }; draw(); const ed = mount.querySelector('.vault-editor'); if (ed) ed.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
         }
         r.append(mark, body);
         if (quick) r.append(quick);
@@ -477,6 +493,81 @@
         });
         box.append(form);
         name.input.focus({ preventScroll: true });
+    }
+
+    // ── a private paper sheet (plan 394): a preview only you see, then your vault password approves one print ──
+    // The sheet holds this item's secrets, so it is not the account register. Pressing the browser's Print on the preview
+    // prints nothing of it (locker.css); only an approved copy, removed after printing, reaches the printer.
+    function dropSheet() {
+        st.sheet = null; st.sheetView = null;
+        if (sheetGate) sheetGate.reset();
+        document.querySelectorAll('.paper-print').forEach((n) => n.remove());
+    }
+    function closeSheet() {
+        const id = st.sheet && st.sheet.id;
+        dropSheet();
+        draw();
+        const back = [...mount.querySelectorAll('button[data-sheet]')].find((b) => b.getAttribute('data-sheet') === String(id));
+        if (back) back.focus({ preventScroll: true });
+    }
+    function drawSheet(box) {
+        box.replaceChildren();
+        const it = st.items.find((x) => x.row.id === st.sheet.id && !x.row.deleted_at);
+        const sheet = it && S.sheetOf(it.data, it.row.type);
+        if (!sheet) { dropSheet(); return; }
+        // The same item, unchanged, still the gate's preview: the same panel comes back (what was typed, where focus was).
+        const sig = JSON.stringify(sheet), was = st.sheetView;
+        if (was && was.id === st.sheet.id && was.sig === sig && sheetGate.current() === was.token) { box.append(was.panel); return; }
+        const view = { id: st.sheet.id, sig, token: sheetGate.preview(sheet) };
+        const panel = el('section', 'panel vault-sheet', null, { 'aria-label': 'Private paper sheet' });
+        const preview = el('div', 'vault-sheet-preview');
+        preview.append(S.render(document, sheet));
+        const pw = secretInput({ autocomplete: 'current-password', name: 'vault-password', 'data-focus': 'password' });
+        const f = field('Your vault password', pw, 'Approves printing this sheet once.');
+        const go = el('button', 'primary', 'Approve and print', { type: 'submit', 'data-focus': 'approve' });
+        const close = el('button', null, 'Close', { type: 'button', 'data-focus': 'close' });
+        close.addEventListener('click', closeSheet);
+        panel.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closeSheet(); } });
+        const msg = el('p', 'ovl-msg', null, { 'aria-live': 'polite' });
+        const form = el('form', 'vault-bw-form vault-sheet-form', null, { novalidate: true });
+        form.append(f.wrap, go, close);
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            msg.textContent = ''; msg.classList.remove('is-bad');
+            if (!pw.value) { pw.focus(); return; }
+            const done = busy(go, 'Checking…');
+            let ok = false;
+            try {
+                (await V.unlock(pw.value, st.vault.salt, st.vault.kdf, st.vault.protected_key)).fill(0);
+                pw.value = '';
+                // Only this panel's preview, if it is still the one on screen: a lock, a close or a changed item withdrew it.
+                sheetGate.approve(view.token);
+                sheetGate.print(printSheet);
+                ok = true;
+                say('Sent to print. Another copy needs your approval again.');
+            } catch (err) {
+                if (err.code === 'sheet.stale' && st.sheetView && st.sheetView !== view) say('This item changed while you approved it. Look at the new preview, then approve again.', true);
+                msg.textContent = err.code === 'vault.wrong_password' ? 'That is not your vault password.' : err.message;
+                msg.classList.add('is-bad');
+            }
+            done();
+            if (panel.isConnected && !panel.contains(document.activeElement)) (ok ? go : pw).focus({ preventScroll: true });
+        });
+        panel.append(el('h2', null, 'Private paper sheet'),
+            el('p', 'vault-sheet-lead', 'Only you see this preview. It shows secrets, so nothing prints until you approve it with your vault password.'),
+            preview, form, msg);
+        Object.assign(view, { panel, pw });
+        st.sheetView = view;
+        box.append(panel);
+    }
+    function printSheet(sheet) {
+        document.querySelectorAll('.paper-print').forEach((n) => n.remove());
+        const copy = el('div', 'paper-print');
+        copy.append(S.render(document, sheet));
+        document.body.append(copy);
+        const gone = () => { copy.remove(); removeEventListener('afterprint', gone); };
+        addEventListener('afterprint', gone);
+        window.print();
     }
 
     // ── logins saved before the vault ────────────────────────────────────────
