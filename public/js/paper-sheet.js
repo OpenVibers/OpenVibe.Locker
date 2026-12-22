@@ -7,7 +7,9 @@
        Each value is the item's exact text (only a two-factor secret drops the spaces it is often written with).
      OVPaperSheet.chars(value)           -> the characters as a person sees them (a letter and its accents stay one)
      OVPaperSheet.groups(value)          -> ['abcd', 'efgh', 'ij']: long codes in fours, easier to copy by hand; joined
-                                            they are the value again, so grouping only adds room on the page, never text
+                                            they are the value again, so grouping only adds room on the page, never text;
+                                            a group never splits a character (without Intl.Segmenter, only plain Latin
+                                            codes are grouped)
      OVPaperSheet.gate()                 -> { preview(sheet), approve(token), print(fn), reset(), current(), state() }
        Printing needs a preview and then its own approval of that very preview: preview() returns its token, a new
        preview or reset() (closed, locked, edited) makes every earlier token stale, and print(fn) hands fn the sheet as
@@ -31,17 +33,23 @@
     function chars(value) {
         var s = String(value == null ? '' : value);
         if (segmenter) return Array.from(segmenter.segment(s), function (x) { return x.segment; });
-        // Without Intl.Segmenter: whole code points, with marks, joiners and variation selectors kept on the one before.
+        // Without Intl.Segmenter: whole code points, with marks, joiners, variation selectors, skin tones and emoji tags
+        // kept on the one before, and regional indicators in pairs (two make one flag).
         var out = [];
         Array.from(s).forEach(function (c) {
-            if (out.length && (/^[\p{M}\u200c\u200d\ufe00-\ufe0f]/u.test(c) || /\u200d$/.test(out[out.length - 1]))) out[out.length - 1] += c;
+            var last = out.length ? out[out.length - 1] : '';
+            if (last && (/^[\p{M}\u200c\u200d\ufe00-\ufe0f\u{1f3fb}-\u{1f3ff}\u{e0020}-\u{e007f}]/u.test(c) || /\u200d$/.test(last) ||
+                (/^\p{Regional_Indicator}$/u.test(c) && /^\p{Regional_Indicator}$/u.test(last)))) out[out.length - 1] += c;
             else out.push(c);
         });
         return out;
     }
+    // Without Intl.Segmenter, chars() is a close guess, not the rule (Hangul jamo, conjuncts, prepended marks), so only a
+    // code whose every character is certainly one by itself (printable Latin) is put in fours; anything else stays whole.
+    var PLAIN = /^[\u0021-\u007e\u00a1-\u00ac\u00ae-\u024f]*$/;
     function groups(value) {
         var s = String(value == null ? '' : value), cs = chars(s);
-        if (cs.length < 9 || /\s/.test(s)) return [s];
+        if (cs.length < 9 || /\s/.test(s) || (!segmenter && !PLAIN.test(s))) return [s];
         var out = [];
         for (var i = 0; i < cs.length; i += 4) out.push(cs.slice(i, i + 4).join(''));
         return out;

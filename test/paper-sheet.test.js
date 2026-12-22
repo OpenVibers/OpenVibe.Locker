@@ -155,6 +155,43 @@ test('characters-and-keyboard: the same characters without Intl.Segmenter', () =
     }
 });
 
+test('characters-and-keyboard-regional-pair: without Intl.Segmenter a flag, a skin tone or a jamo syllable is never split by the fours', () => {
+    const file = require.resolve('../public/js/paper-sheet.js');
+    const Seg = Intl.Segmenter;
+    delete require.cache[file];
+    Intl.Segmenter = undefined;
+    let P;
+    try { P = require(file); } finally { Intl.Segmenter = Seg; delete require.cache[file]; }
+    const seg = new Seg(undefined, { granularity: 'grapheme' });
+    const cuts = (s) => { const at = new Set([0]); for (const x of seg.segment(s)) at.add(x.index + x.segment.length); return at; };
+    const doc = fakeDoc();
+    const values = [
+        'abc🇨🇦defgh',                                // the review's case: a flag across a group of four
+        '🇨🇦🇺🇸🇫🇷🇩🇪🇯🇵',                                // flags back to back pair up from the start
+        'ab🇨🇦🇺defghij',                              // an odd indicator after a flag stands alone
+        'abc👍🏽defghij',                              // a skin tone stays on its hand
+        'ab🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}cdefgh', // a tag flag keeps its tags
+        'ab\u1112\u1161\u11abcdefghij',              // a Hangul syllable written as three jamo
+        'abc\u0915\u094d\u0937defghij',              // a Devanagari conjunct
+    ];
+    for (const v of values) {
+        const ok = cuts(v);
+        let at = 0;
+        for (const g of P.groups(v)) { at += g.length; assert.ok(ok.has(at), `${JSON.stringify(v)}: a group ends inside a character at ${at}: ${JSON.stringify(P.groups(v))}`); }
+        assert.equal(P.groups(v).join(''), v);
+        const [code] = all(P.render(doc, P.sheetOf({ password: v }, 'login')), 'paper-sheet-code');
+        assert.equal(code.textContent, v, 'the sheet prints it exactly');
+        at = 0;
+        for (const g of all(code, 'paper-sheet-group')) { at += g.textContent.length; assert.ok(ok.has(at), `${JSON.stringify(v)}: the printed fours split a character`); }
+    }
+    assert.deepEqual(P.chars('abc🇨🇦defgh'), ['a', 'b', 'c', '🇨🇦', 'd', 'e', 'f', 'g', 'h'], 'two indicators are one flag');
+    assert.deepEqual(P.chars('🇨🇦🇺🇸🇫'), ['🇨🇦', '🇺🇸', '🇫'], 'indicators pair from the start of a run');
+    assert.deepEqual(P.chars('👍🏽x'), ['👍🏽', 'x']);
+    assert.deepEqual(P.groups('JBSWY3DPEHPK3PXP'), ['JBSW', 'Y3DP', 'EHPK', '3PXP'], 'a plain code is still in fours');
+    assert.deepEqual(P.groups('aaaabbbbcccc'), S.groups('aaaabbbbcccc'), 'and the same fours as with a segmenter');
+    assert.deepEqual(S.groups('abc🇨🇦defgh'), ['abc🇨🇦', 'defg', 'h'], 'with Intl.Segmenter the flag is one character of a four');
+});
+
 test('characters-and-keyboard: a redraw gives focus and the caret back to the same control in the sheet', () => {
     const body = { name: 'body' };
     const doc = { activeElement: body };
