@@ -11,8 +11,8 @@
     const openItem = async (data) => (C && C.isCipher(data) ? C.fromCipher(V, data, st.key) : JSON.parse(await V.decryptText(data, st.key)));
     const mount = document.getElementById('vault');
     if (!mount || !V || !window.crypto || !crypto.subtle) return;
-    const L = window.OVLocker, S = window.OVPaperSheet;
-    const st = { vault: null, key: null, items: [], folders: [], filter: 'all', search: '', editing: null, sheet: null, sheetView: null, salt: '', old: [], lockTimer: 0 };
+    const L = window.OVLocker, S = window.OVPaperSheet, R = window.OVRegister;
+    const st = { vault: null, key: null, items: [], folders: [], filter: 'all', search: '', editing: null, sheet: null, sheetView: null, registerOpen: false, salt: '', old: [], lockTimer: 0 };
     // One gate for the page: an approval holds only for the preview on screen, and closing, editing or locking withdraws it.
     const sheetGate = S ? S.gate() : null;
 
@@ -84,6 +84,7 @@
     // ── the key: never stored, forgotten after 15 minutes without a touch ─────
     function lock(why) {
         if (st.key) st.key.fill(0);
+        st.registerOpen = false;
         st.key = null; st.items = []; st.folders = []; st.editing = null;
         dropSheet();
         draw();
@@ -291,6 +292,7 @@
         else if (st.sheet) drawSheet(editor);
         drawList(list);
         drawOld();
+        drawRegister();
         drawBitwarden();
     }
 
@@ -560,14 +562,44 @@
         st.sheetView = view;
         box.append(panel);
     }
-    function printSheet(sheet) {
+    function printSheet(sheet) { printCopy(S.render(document, sheet)); }
+    // The one way to the printer: only this copy prints (locker.css), and it is gone once printing is done.
+    function printCopy(node) {
         document.querySelectorAll('.paper-print').forEach((n) => n.remove());
         const copy = el('div', 'paper-print');
-        copy.append(S.render(document, sheet));
+        copy.append(node);
         document.body.append(copy);
         const gone = () => { copy.remove(); removeEventListener('afterprint', gone); };
         addEventListener('afterprint', gone);
         window.print();
+    }
+
+    // ── the account register (plan 394): every login's site, username and two-factor, never a secret ──
+    // It holds no secret (account-register.js), so it has its own Print button and no approval step.
+    function drawRegister() {
+        if (!R) return;
+        const rows = R.rowsOf(st.items);
+        if (!rows.length) return;
+        const box = el('section', 'panel vault-register', null, { 'aria-label': 'Account list' });
+        box.append(el('h2', null, 'Account list'),
+            el('p', null, `All ${rows.length} login${rows.length === 1 ? '' : 's'}: the site, the username and whether it has two-factor. No passwords, codes or notes, so it is safe to print.`));
+        const acts = el('div', 'actions');
+        const show = el('button', null, st.registerOpen ? 'Hide list' : 'Show list', { type: 'button', 'aria-expanded': String(st.registerOpen), 'aria-controls': 'vault-register-view' });
+        const print = el('button', 'primary', 'Print list', { type: 'button', 'data-register-print': '' });
+        const view = el('div', 'vault-register-view', null, { id: 'vault-register-view', hidden: !st.registerOpen });
+        if (st.registerOpen) view.append(R.render(document, rows));
+        show.addEventListener('click', () => {
+            st.registerOpen = !st.registerOpen;
+            show.textContent = st.registerOpen ? 'Hide list' : 'Show list';
+            show.setAttribute('aria-expanded', String(st.registerOpen));
+            view.replaceChildren();
+            if (st.registerOpen) view.append(R.render(document, R.rowsOf(st.items)));
+            view.hidden = !st.registerOpen;
+        });
+        print.addEventListener('click', () => printCopy(R.render(document, R.rowsOf(st.items), { date: new Date().toLocaleDateString() })));
+        acts.append(print, show);
+        box.append(acts, view);
+        mount.append(box);
     }
 
     // ── logins saved before the vault ────────────────────────────────────────
