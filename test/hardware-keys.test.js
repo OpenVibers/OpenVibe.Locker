@@ -83,3 +83,22 @@ test('coverage lists what is left by priority, counts what it could not open, an
     assert.ok(!/pw-|SECRET/.test(out), 'no password or two-factor secret in the list');
     assert.deepEqual(H.coverage(undefined), { onFirst: 0, confirmed: 0, pending: 0, notStarted: 0, unreadable: 0, left: [] });
 });
+
+test('an edit that leaves the marks alone keeps fields of the same name that Locker does not read, exactly as they were', async () => {
+    const uk = V.makeUserKey();
+    // Marked by hand in a Bitwarden app: a boolean "Hardware key 1" (true), a free-text priority, and a linked field.
+    const fromApp = { name: 'Registrar', username: 'ops', password: 'pw', uris: [], fields: [
+        { name: H.FIRST, value: 'true', type: 2, linkedId: null },
+        { name: H.PRIORITY, value: 'Banking', type: 0, linkedId: null },
+        { name: 'Username link', value: '', type: 3, linkedId: 100 }] };
+    const opened = await C.fromCipher(V, JSON.stringify(await C.toCipher(V, 'login', fromApp, uk)), uk);
+    const before = H.read(opened);
+    assert.deepEqual(before, { first: false, second: '', priority: '' }, 'Locker does not read these values');
+    // The editor's marks default to what it read; saving a new password must not erase the app's fields.
+    const saved = await C.fromCipher(V, await C.toCipher(V, 'login', Object.assign({}, opened, { password: 'new', fields: H.write(opened, before) }), uk), uk);
+    assert.deepEqual(saved.fields, fromApp.fields, 'every field kept, in order, with its type');
+    // Changing one mark rewrites only that one.
+    const marked = H.write(opened, Object.assign({}, before, { first: true }));
+    assert.deepEqual(marked, [fromApp.fields[1], fromApp.fields[2], { name: H.FIRST, value: 'on', type: 0 }]);
+    assert.deepEqual(H.read({ fields: marked }), { first: true, second: '', priority: '' });
+});

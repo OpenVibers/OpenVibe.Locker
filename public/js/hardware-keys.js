@@ -42,13 +42,19 @@
             priority: Object.prototype.hasOwnProperty.call(RANK, priority) ? priority : '',
         };
     }
+    // Only a mark that changed is written again. A field of the same name whose value Locker does not read (a Bitwarden
+    // boolean "true", a priority typed in an app) is kept as it is by an edit that leaves that mark alone.
     function write(record, marks) {
-        var mine = [FIRST, SECOND, PRIORITY];
-        var kept = (Array.isArray(record && record.fields) ? record.fields : []).filter(function (f) { return !f || mine.indexOf(f.name) < 0; });
-        var m = marks || {};
-        if (m.first) kept.push({ name: FIRST, value: 'on', type: 0 });
-        if (m.second === 'pending' || m.second === 'confirmed') kept.push({ name: SECOND, value: m.second, type: 0 });
-        if (Object.prototype.hasOwnProperty.call(RANK, m.priority)) kept.push({ name: PRIORITY, value: m.priority, type: 0 });
+        var was = read(record), m = marks || {};
+        var want = {};
+        want[FIRST] = m.first ? 'on' : '';
+        want[SECOND] = m.second === 'pending' || m.second === 'confirmed' ? m.second : '';
+        want[PRIORITY] = Object.prototype.hasOwnProperty.call(RANK, m.priority) ? m.priority : '';
+        var had = {};
+        had[FIRST] = was.first ? 'on' : ''; had[SECOND] = was.second; had[PRIORITY] = was.priority;
+        var changed = [FIRST, SECOND, PRIORITY].filter(function (n) { return want[n] !== had[n]; });
+        var kept = (Array.isArray(record && record.fields) ? record.fields : []).filter(function (f) { return !f || changed.indexOf(f.name) < 0; });
+        changed.forEach(function (n) { if (want[n]) kept.push({ name: n, value: want[n], type: 0 }); });
         return kept;
     }
     function check(before, after) {
