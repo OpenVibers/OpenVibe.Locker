@@ -256,23 +256,43 @@
         // Import: a Bitwarden JSON export, a CSV from any password manager, or authenticator otpauth:// links.
         const file = el('input', null, null, { type: 'file', accept: '.json,.csv,.txt,application/json,text/csv,text/plain', hidden: true, 'data-ov-native': '' });
         const imp = el('button', 'ovl-btn is-quiet', 'Import', { type: 'button', title: 'A Bitwarden JSON export, a CSV from any password manager, or authenticator otpauth:// links' });
+        // One import at a time: a redraw while it runs (a sync) draws this button again, still busy.
+        if (st.importing) { imp.disabled = true; imp.textContent = 'Importing…'; }
         imp.addEventListener('click', () => file.click());
         file.addEventListener('change', async () => {
             const f = file.files && file.files[0];
             file.value = '';
-            if (!f || !P.parseImport) return;
+            if (!f || !P.parseImport || st.importing) return;
             const done = busy(imp, 'Reading…');
+            st.importing = true;
+            let n = 0, fresh = null;
             try {
+                // A passwords.js cached from before (an hour at most) has no newRecords: ask for a reload, never import blind.
+                if (!P.newRecords || !P.vaultRecord || !P.importSaid) throw new Error('Locker was updated. Reload the page and import again.');
                 const parsed = P.parseImport(await f.text(), f.name);
-                let n = 0;
-                for (const r of parsed.records) {
-                    imp.textContent = `Saving ${++n} of ${parsed.records.length}…`;
-                    const record = { v: 1, name: r.name || '', uris: r.site ? [r.site] : [], username: r.username || '', password: r.password || '', totp: r.totp || '', notes: r.notes || '' };
-                    await api('/api/v1/vault/items', { method: 'POST', json: { type: 'login', data: await sealItem('login', record) } });
+                // Checked against the vault as it is now (plan 322): what is already in it is not saved again, so a second
+                // try after a failure or a lost reply adds only the rest.
+                await decryptAll(await api('/api/v1/vault/sync'));
+                const existing = st.items.filter((it) => !it.row.deleted_at && !it.data.broken).map((it) => Object.assign({}, it.data, { kind: it.row.type }));
+                const plan = P.newRecords(parsed.records, existing);
+                fresh = plan.fresh;
+                for (const r of fresh) {
+                    imp.textContent = `Saving ${n + 1} of ${fresh.length}…`;
+                    if (!st.key) throw new Error('Your vault locked before the import finished.');
+                    const { kind, favorite, record } = P.vaultRecord(r);
+                    await api('/api/v1/vault/items', { method: 'POST', json: { type: kind, favorite, data: await sealItem(kind, record) } });
+                    n++;
                 }
+                st.importing = false;
                 await sync();
-                say(`Imported ${n} from ${parsed.format === 'bitwarden' ? 'Bitwarden' : parsed.format === 'otpauth' ? 'your authenticator' : 'the file'}${parsed.skipped ? `; ${parsed.skipped} skipped` : ''}.`);
-            } catch (err) { done(); say(err.message, true); }
+                say(P.importSaid(parsed, n, plan.already));
+            } catch (err) {
+                st.importing = false;
+                done();
+                say(fresh && n ? `Saved ${n} of ${fresh.length}, then: ${err.message} Import the file again to add the rest.` : err.message, true);
+                if (n && st.key) sync().catch(() => {});
+                else if (st.key && !imp.isConnected) draw();   // redrawn while it ran: the new button is busy no more
+            } finally { st.importing = false; }
         });
         bar.append(search, add, imp, lockBtn, file);
         const chips = el('div', 'vault-chips', null, { role: 'tablist', 'aria-label': 'Show' });
