@@ -5,7 +5,9 @@
 
      OVRegister.rowsOf(items) -> [{ name, site, username, twoFactor }], sorted; items as vault-app.js keeps them
                                  ({ row: { type, deleted_at }, data }). Only logins that are open and not in the trash.
-     OVRegister.render(doc, rows, { date }) -> the list as an <article> (text only, never HTML from an item)
+     OVRegister.unopened(items) -> how many logins (not in the trash) this device could not open: they are not rows, and
+                                 the panel and the printed list say so instead of reading as a complete list
+     OVRegister.render(doc, rows, { date, unopened }) -> the list as an <article> (text only, never HTML from an item)
 */
 (function (root, factory) {
     var api = factory();
@@ -34,6 +36,15 @@
         return Object.freeze(out);
     }
 
+    // A login that could not be opened has no name, site or username to show, but it is still an account: count it.
+    function unopened(items) {
+        return (items || []).filter(function (it) {
+            var row = (it && it.row) || {};
+            return row.type === 'login' && !row.deleted_at && !!(it.data && it.data.broken);
+        }).length;
+    }
+    function missingLine(m) { return m === 1 ? '1 login this device could not open is not on this list.' : m + ' logins this device could not open are not on this list.'; }
+
     function render(doc, rows, opts) {
         function el(tag, cls, t) { var n = doc.createElement(tag); if (cls) n.className = cls; if (t != null) n.textContent = t; return n; }
         var art = el('article', 'paper-sheet paper-register');
@@ -43,7 +54,9 @@
         head.append(el('p', 'paper-sheet-brand', 'OpenVibe.Locker · account list'), el('h3', null, 'Your accounts'),
             el('p', 'paper-sheet-who', n + (n === 1 ? ' login' : ' logins') + date));
         art.append(head);
-        if (!n) art.append(el('p', 'paper-sheet-who', 'No logins yet.'));
+        var missing = (opts && opts.unopened) | 0;
+        if (missing > 0) art.append(el('p', 'paper-sheet-who paper-register-missing', missingLine(missing)));
+        if (!n) { if (!(missing > 0)) art.append(el('p', 'paper-sheet-who', 'No logins yet.')); }
         else {
             var list = el('ol', 'paper-register-list');
             rows.forEach(function (r) {
@@ -61,5 +74,5 @@
         return art;
     }
 
-    return { rowsOf: rowsOf, render: render };
+    return { rowsOf: rowsOf, unopened: unopened, missingLine: missingLine, render: render };
 });
