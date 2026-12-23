@@ -47,6 +47,8 @@
     //     export is refused.
     //   CSV (Bitwarden, Chrome, Firefox, 1Password, LastPass headers): Bitwarden's type, favorite and several login_uri.
     //   A list of otpauth:// links (what authenticator apps export): one authenticator entry each, named by issuer.
+    // Notes come back only to a caller that asks ({ notes: true }, vault-app.js): a vault-app.js cached from before this
+    // (an hour at most) saves every record as a login, so to it a secure note stays a skipped row, as it always was.
     const KEEPS = { 1: 'login', 2: 'note' }, LEFT = { 3: 'card', 4: 'identity', 5: 'ssh_key' };
     function webUris(list) {
         const out = [];
@@ -60,7 +62,8 @@
         return r;
     }
     const worth = (r) => (r.kind === 'note' ? !!(r.name || r.notes.trim()) : !!(r.password || r.totp || r.username));
-    function parseImport(text, filename = '') {
+    function parseImport(text, filename = '', opts = {}) {
+        const notes = !!(opts && opts.notes);
         const t = String(text || '').trim();
         if (t.startsWith('{')) {
             const doc = JSON.parse(t);
@@ -68,7 +71,7 @@
             if (!Array.isArray(doc.items)) throw new Error('This JSON has no items: export your vault from Bitwarden as JSON.');
             const records = []; let skipped = 0; const left = {};
             for (const it of doc.items) {
-                const kind = it && KEEPS[it.type];
+                const kind = it && KEEPS[it.type] && (KEEPS[it.type] !== 'note' || notes) ? KEEPS[it.type] : null;
                 if (!kind) { skipped++; if (it && LEFT[it.type]) left[LEFT[it.type]] = (left[LEFT[it.type]] || 0) + 1; continue; }
                 const l = (kind === 'login' && it.login) || {};
                 const r = makeRecord(kind, { name: it.name, notes: it.notes, favorite: it.favorite === true, username: l.username, password: l.password, totp: l.totp,
@@ -102,6 +105,7 @@
             const type = at(row, typeCol).trim().toLowerCase();
             if (type && type !== 'login' && type !== 'note') { skipped++; left[type] = (left[type] || 0) + 1; continue; }
             const kind = type === 'note' ? 'note' : 'login';
+            if (kind === 'note' && !notes) { skipped++; continue; }
             if (kind === 'login' && !row[passCol] && !at(row, totpCol)) { skipped++; continue; }
             const r = makeRecord(kind, { name: at(row, nameCol), notes: at(row, noteCol), favorite: at(row, favCol) === '1', username: at(row, userCol), password: row[passCol] || '', totp: at(row, totpCol), uris: sites(at(row, siteCol)) });
             if (worth(r)) records.push(r); else skipped++;

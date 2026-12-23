@@ -7,7 +7,17 @@
     const V = window.OVVault, P = window.LockerPasswords || {};
     // Items in Bitwarden's layout (step 3a, 12-13): read both, write v2, move v1 items over at unlock (vault-cipher.js).
     const C = window.OVVaultCipher;
-    const sealItem = async (kind, record) => (C ? JSON.stringify(await C.toCipher(V, kind, record, st.key)) : V.encrypt(JSON.stringify(record), st.key));
+    // lock() wipes the key in place, and a seal is many encryptions with awaits between them: one a lock overtook has its
+    // later fields under a wiped (all-zero) key, which anyone can open. So a seal keeps the key it began with and is never
+    // returned, and so never sent, unless that key is still the vault's when it ends.
+    const LOCKED = 'Your vault locked before this was saved.';
+    async function sealItem(kind, record) {
+        const key = st.key;
+        if (!key) throw new Error(LOCKED);
+        const data = C ? JSON.stringify(await C.toCipher(V, kind, record, key)) : await V.encrypt(JSON.stringify(record), key);
+        if (st.key !== key) throw new Error(LOCKED);
+        return data;
+    }
     const openItem = async (data) => (C && C.isCipher(data) ? C.fromCipher(V, data, st.key) : JSON.parse(await V.decryptText(data, st.key)));
     const mount = document.getElementById('vault');
     if (!mount || !V || !window.crypto || !crypto.subtle) return;
@@ -118,7 +128,9 @@
         if (!st.vault || st.vault.has_key_pair || !st.key || typeof V.makeKeyPair !== 'function' || ensureKeyPair.busy) return;
         ensureKeyPair.busy = true;
         try {
-            const kp = await V.makeKeyPair(st.key);
+            const key = st.key;
+            const kp = await V.makeKeyPair(key);
+            if (st.key !== key) throw new Error(LOCKED);   // locked while it was made: its private half may be under a wiped key
             const out = await api('/api/v1/vault/keys', { method: 'PUT', json: { public_key: kp.publicKey, encrypted_private_key: kp.encryptedPrivateKey } });
             st.vault = Object.assign({}, st.vault, out.vault);
         } catch { /* the next unlock tries again */ }
@@ -134,7 +146,7 @@
         let moved = 0;
         for (const it of old) {
             try {
-                const data = JSON.stringify(await C.toCipher(V, it.row.type, it.data, st.key));
+                const data = await sealItem(it.row.type, it.data);
                 await api(`/api/v1/vault/items/${it.row.id}`, { method: 'PUT', json: { data, revision: it.row.revision } });
                 moved++;
             } catch { /* changed elsewhere or offline: the next unlock tries again */ }
@@ -269,7 +281,7 @@
             try {
                 // A passwords.js cached from before (an hour at most) has no newRecords: ask for a reload, never import blind.
                 if (!P.newRecords || !P.vaultRecord || !P.importSaid) throw new Error('Locker was updated. Reload the page and import again.');
-                const parsed = P.parseImport(await f.text(), f.name);
+                const parsed = P.parseImport(await f.text(), f.name, { notes: true });
                 // Checked against the vault as it is now (plan 322): what is already in it is not saved again, so a second
                 // try after a failure or a lost reply adds only the rest.
                 await decryptAll(await api('/api/v1/vault/sync'));

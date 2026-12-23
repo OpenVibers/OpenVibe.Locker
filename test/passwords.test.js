@@ -54,7 +54,7 @@ test('import keeps web origins only and adds https:// to a bare host', () => {
         { type: 1, name: 'An app', login: { username: 'me', password: 'p2', uris: [] } },
         { type: 2, name: 'A note', notes: 'secure note' },
     ] });
-    const a = P.parseImport(bw, 'bitwarden.json');
+    const a = P.parseImport(bw, 'bitwarden.json', { notes: true });
     assert.strictEqual(a.format, 'bitwarden');
     assert.strictEqual(a.records.length, 3);
     assert.deepStrictEqual([a.records[0].site, a.records[0].username, a.records[0].name], ['https://github.com', 'OpenVibers', 'GitHub']);
