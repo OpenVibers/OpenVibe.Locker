@@ -52,6 +52,9 @@ html[data-theme-mode=dark] .art-caption{color:#aecb9b}html[data-theme-mode=light
 .vault-form textarea.ovl-input{height:auto;min-height:72px;padding:10px 0;resize:vertical}
 .vault-form .ovl-inputrow:has(textarea){align-items:stretch}
 .vault-trash{margin-left:auto;color:var(--ovl-bad)}
+/* Vault health (plan 320): the summary line above the list and each login's reason, in words, wrapping on a phone. */
+.vault-health-sum{margin:0 0 4px;color:var(--lk-muted);font-size:14px;overflow-wrap:anywhere}
+.vault-row .login-body p.vault-issue{color:var(--ovl-bad);font-weight:600;white-space:normal;overflow-wrap:anywhere}
 .vault-old p{margin:6px 0 12px;color:var(--lk-muted)}
 .vault-old-status:empty{display:none}
 @keyframes vault-in{from{opacity:0;transform:translateY(var(--ov-move,6px))}to{opacity:1;transform:none}}

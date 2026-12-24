@@ -124,6 +124,9 @@ password. The same scheme lets Bitwarden's apps talk to Locker later (step 3).
 - `PUT /api/v1/vault/password` `{ auth_hash, salt, kdf, protected_key, new_auth_hash }` wraps the same vault key anew;
   `DELETE /api/v1/vault` `{ auth_hash }` removes everything. Both answer 403 `vault.wrong_password` without it.
 
+Vault health (`public/js/vault-health.js`): the Health filter lists logins with a weak password, a password used on
+more than one login, or a site on plain `http://`. It runs on the opened items in the tab; nothing about it is sent.
+
 ### Companion password access
 
 `/api/v1/companion` accepts only a Bearer token which Network validates live at
@@ -143,7 +146,7 @@ Every request revalidates Network's live token family, including content downloa
 Run `node --test test/companion.test.js` for isolation and ciphertext-only checks.
 
 <!-- versions:start -->
-- openvibe-contracts: v0.490.0
-- openvibe-sdk: v0.237.0
-- openvibe-shared: v4.492.0
+- openvibe-contracts: v0.494.0
+- openvibe-sdk: v0.243.0
+- openvibe-shared: v4.502.0
 <!-- versions:end -->
