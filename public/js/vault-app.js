@@ -10,9 +10,11 @@
     const sealItem = async (kind, record) => (C ? JSON.stringify(await C.toCipher(V, kind, record, st.key)) : V.encrypt(JSON.stringify(record), st.key));
     const openItem = async (data) => (C && C.isCipher(data) ? C.fromCipher(V, data, st.key) : JSON.parse(await V.decryptText(data, st.key)));
     // Vault health (plan 320): weak, reused and http-only logins, found in this tab from the opened items (vault-health.js).
-    const H = window.OVVaultHealth;
+    // Optional like the cipher and the paper sheet: a page that did not load it (the previous release's HTML beside this
+    // script, cached for an hour, or a failed load) still opens the vault, without the Health filter.
+    const H = window.OVVaultHealth || null;
     const mount = document.getElementById('vault');
-    if (!mount || !V || !H || !window.crypto || !crypto.subtle) return;
+    if (!mount || !V || !window.crypto || !crypto.subtle) return;
     const L = window.OVLocker, S = window.OVPaperSheet;
     const st = { vault: null, key: null, items: [], folders: [], filter: 'all', search: '', editing: null, sheet: null, sheetView: null, salt: '', old: [], lockTimer: 0, health: null };
     // One gate for the page: an approval holds only for the preview on screen, and closing, editing or locking withdraws it.
@@ -41,7 +43,8 @@
         n.textContent = text; n.classList.toggle('error', !!bad);
         clearTimeout(say.t); say.t = setTimeout(() => { if (n.textContent === text) n.textContent = ''; }, bad ? 9000 : 3500);
     }
-    const score = (pw) => H.strength(pw);
+    // One strength rule (vault-health.js). Without it a new vault password cannot be judged, so making one asks for a reload.
+    const score = (pw) => (H ? H.strength(pw) : null);
     function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } }
     function generate() {
         const bytes = crypto.getRandomValues(new Uint8Array(18));
@@ -100,7 +103,7 @@
         const folders = [];
         for (const f of sync.folders) { let name = ''; try { name = await V.decryptText(f.name, st.key); } catch { name = 'A folder'; } folders.push({ row: f, name }); }
         st.items = items; st.folders = folders;
-        st.health = H.check(items.map((it) => ({ id: it.row.id, type: it.row.type, deleted: !!it.row.deleted_at, broken: !!it.data.broken, data: it.data })));
+        st.health = H && H.check(items.map((it) => ({ id: it.row.id, type: it.row.type, deleted: !!it.row.deleted_at, broken: !!it.data.broken, data: it.data })));
     }
     async function sync() {
         const s = await api('/api/v1/vault/sync');
@@ -166,14 +169,16 @@
         const b = field('The same again', secretInput({ autocomplete: 'new-password', name: 'vault-password-again' }));
         const msg = el('p', 'ovl-msg', null, { 'aria-live': 'polite' });
         const go = el('button', 'ovl-btn is-primary', 'Make my vault', { type: 'submit' });
-        a.input.addEventListener('input', () => { const s = score(a.input.value); meter.dataset.score = String(s.n); meter.lastChild.textContent = s.words; });
+        a.input.addEventListener('input', () => { const s = score(a.input.value) || { n: 0, words: '' }; meter.dataset.score = String(s.n); meter.lastChild.textContent = s.words; });
         form.append(a.wrap, b.wrap, msg, go);
         // 12-13 (Codex's note #669: an account with no vault saw nothing of Bitwarden's apps): say they come next.
         const after = el('p', 'ovl-lead vault-next', "Then use it in Bitwarden's own apps too (the browser extension, the phone and desktop apps): turn on Bitwarden's apps in your vault once it is made.");
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             msg.classList.remove('is-bad'); msg.textContent = '';
-            if (score(a.input.value).n < 3) { msg.textContent = 'Make it longer: four words, or 16 characters or more.'; msg.classList.add('is-bad'); return; }
+            const s = score(a.input.value);
+            if (!s) { msg.textContent = 'Reload this page, then make your vault.'; msg.classList.add('is-bad'); return; }
+            if (s.n < 3) { msg.textContent = 'Make it longer: four words, or 16 characters or more.'; msg.classList.add('is-bad'); return; }
             if (a.input.value !== b.input.value) { msg.textContent = 'The two do not match.'; msg.classList.add('is-bad'); return; }
             const done = busy(go, 'Locking it with your password…');
             try {

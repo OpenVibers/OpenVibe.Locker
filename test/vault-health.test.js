@@ -59,6 +59,67 @@ test('/passwords loads the health check before the vault app, which shows a Heal
     assert.ok(health > 0 && health < app, 'vault-health.js comes first');
     const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'vault-app.js'), 'utf8');
     assert.match(js, /\['health', 'Health'\]/);
-    assert.match(js, /st\.health = H\.check\(/, 'checked after each sync, from the opened items');
+    assert.match(js, /st\.health = H && H\.check\(/, 'checked after each sync, from the opened items');
     assert.doesNotMatch(js, /function score\(/, 'one strength rule, not two');
+});
+
+// vault-app.js in a small stand-in page (node:vm): the scripts a page loaded, a stub fetch and just enough DOM to draw.
+function runVaultApp({ health, vault }) {
+    const vm = require('node:vm');
+    class Node {
+        constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.listeners = {}; this.dataset = {}; this.className = ''; this.textContent = ''; this.value = ''; const c = new Set(); this.classList = { add: (k) => c.add(k), remove: (k) => c.delete(k), toggle: (k, on) => (on ? c.add(k) : c.delete(k)), contains: (k) => c.has(k) }; }
+        setAttribute(k, v) { this.attrs[k] = v; if (k === 'type' || k === 'name' || k === 'value') this[k] = v; }
+        append(...n) { this.children.push(...n); }
+        replaceChildren(...n) { this.children = n; }
+        get lastChild() { return this.children.at(-1); }
+        addEventListener(ev, fn) { this.listeners[ev] = fn; }
+        focus() {}
+        select() {}
+        all() { return [this, ...this.children.flatMap((n) => (n instanceof Node ? n.all() : []))]; }
+    }
+    const mount = new Node('section');
+    const posts = [];
+    const reply = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
+    const window = {
+        OVVault: { DEFAULT_ITERATIONS: 600000 },
+        crypto: { subtle: {}, getRandomValues: (a) => a },
+        addEventListener() {},
+        fetch(url, opts = {}) {
+            if (opts.method && opts.method !== 'GET') posts.push(url);
+            if (url === '/auth/me') return reply({ user: { username: 'alice' } });
+            if (url === '/api/v1/me') return reply({ subject: 'alice' });
+            if (url === '/api/v1/vault') return reply({ vault });
+            if (url.startsWith('/api/v1/files')) return reply({ items: [] });
+            return new Promise(() => {});
+        },
+        document: { getElementById: (id) => (id === 'vault' ? mount : null), createElement: (tag) => new Node(tag) },
+        setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0,
+    };
+    window.window = window;
+    const context = vm.createContext(Object.assign(window, { console, URL, Promise, JSON }));
+    if (health) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'vault-health.js'), 'utf8').replace("typeof module !== 'undefined'", 'false'), context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'vault-app.js'), 'utf8'), context);
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    return { mount, posts, settle, find: (pred) => mount.all().find(pred) };
+}
+
+test('a page without vault-health.js (the previous release\'s HTML beside this script) still opens the vault', async () => {
+    const page = runVaultApp({ health: false, vault: { salt: 'alice@openvibe.network', kdf: {}, protected_key: 'x' } });
+    for (let i = 0; i < 10; i++) await page.settle();
+    assert.ok(page.find((n) => n.textContent === 'Unlock your vault'), 'the unlock card is drawn, not an empty section');
+});
+
+test('without vault-health.js a new vault password is not taken unjudged; with it the rule still holds', async () => {
+    const make = async (health, password) => {
+        const page = runVaultApp({ health, vault: null });
+        for (let i = 0; i < 10; i++) await page.settle();
+        const inputs = page.mount.all().filter((n) => n.tag === 'input');
+        assert.equal(inputs.length, 2, 'the Make your vault card is drawn');
+        for (const input of inputs) input.value = password;
+        const form = page.find((n) => n.tag === 'form');
+        await form.listeners.submit({ preventDefault() {} });
+        return { msg: page.find((n) => n.className === 'ovl-msg').textContent, posts: page.posts };
+    };
+    assert.deepEqual(await make(false, 'Gq7-vL2xRw9_Tz4mKp8sNb-long'), { msg: 'Reload this page, then make your vault.', posts: [] });
+    assert.deepEqual(await make(true, 'hunter22'), { msg: 'Make it longer: four words, or 16 characters or more.', posts: [] });
 });
