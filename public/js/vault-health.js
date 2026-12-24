@@ -55,15 +55,19 @@
             : i.kind === 'reused' ? `Same password on ${i.others} other login${i.others === 1 ? '' : 's'}`
                 : i.kind === 'insecure' ? 'Site opens without https' : '')).filter(Boolean).join(' · ');
     }
-    /** The line above the list: what was found, or that all is well. */
+    /** The line above the list: what was found, or that all is well. A login with no password can still be on a site
+        without https, so "nothing to check" needs no password and no issue; and the advice matches what was found:
+        changing a password for weak and reused ones, the site's address for http-only ones. */
     function summary(report) {
-        if (!report || !report.checked) return 'No saved passwords to check yet.';
+        if (!report || (!report.checked && !report.total)) return 'No saved passwords to check yet.';
         if (!report.total) return `All ${report.checked} password${report.checked === 1 ? ' looks' : 's look'} good: none weak, none used twice. Checked on this device only.`;
-        const c = report.counts, parts = [];
+        const c = report.counts, parts = [], advice = [];
         if (c.weak) parts.push(`${c.weak} weak`);
         if (c.reused) parts.push(`${c.reused} used on more than one login`);
-        if (c.insecure) parts.push(`${c.insecure} without https`);
-        return `${parts.join(' · ')}. Change each one on its site, then save it here. Checked on this device only.`;
+        if (c.insecure) parts.push(`${c.insecure} login${c.insecure === 1 ? '' : 's'} without https`);
+        if (c.weak || c.reused) advice.push('Change each weak or reused password on its site, then save it here.');
+        if (c.insecure) advice.push('Where a site has an https:// address, save that one instead.');
+        return `${parts.join(' · ')}. ${advice.join(' ')} Checked on this device only.`;
     }
     const api = { strength, check, words, summary };
     if (typeof module !== 'undefined') module.exports = api;

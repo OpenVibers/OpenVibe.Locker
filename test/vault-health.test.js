@@ -38,7 +38,18 @@ test('the words on a row and above the list are short and plain', () => {
     assert.equal(H.summary(H.check([])), 'No saved passwords to check yet.');
     assert.match(H.summary(H.check([login('a', 'Gq7-vL2xRw9_Tz4mKp8sNb')])), /^All 1 password looks good.*on this device only\.$/);
     assert.equal(H.summary(H.check([login('a', 'abc12345', ['http://x.example']), login('b', 'abc12345')])),
-        '2 weak · 2 used on more than one login · 1 without https. Change each one on its site, then save it here. Checked on this device only.');
+        '2 weak · 2 used on more than one login · 1 login without https. Change each weak or reused password on its site, then save it here. Where a site has an https:// address, save that one instead. Checked on this device only.');
+});
+
+test('site-only-summary: a login with no password on an http:// site is warned about, without password advice', () => {
+    const report = H.check([login('a', '', ['http://router.example/'])]);
+    assert.equal(report.checked, 0);
+    assert.equal(report.total, 1);
+    const line = H.summary(report);
+    assert.equal(line, '1 login without https. Where a site has an https:// address, save that one instead. Checked on this device only.');
+    assert.doesNotMatch(line, /No saved passwords|[Cc]hange .*password/);
+    assert.equal(H.summary(H.check([login('a', ''), login('b', '', ['http://x.example', 'http://y.example'])])).split('.')[0], '1 login without https');
+    assert.equal(H.summary(H.check([login('a', '', ['https://only.example'])])), 'No saved passwords to check yet.', 'nothing found and nothing checked');
 });
 
 test('strength keeps the vault password meter: four words or 16 characters is good', () => {
@@ -64,7 +75,7 @@ test('/passwords loads the health check before the vault app, which shows a Heal
 });
 
 // vault-app.js in a small stand-in page (node:vm): the scripts a page loaded, a stub fetch and just enough DOM to draw.
-function runVaultApp({ health, vault }) {
+function runVaultApp({ health, vault, vaultApi = {}, syncBody = null }) {
     const vm = require('node:vm');
     class Node {
         constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.listeners = {}; this.dataset = {}; this.className = ''; this.textContent = ''; this.value = ''; const c = new Set(); this.classList = { add: (k) => c.add(k), remove: (k) => c.delete(k), toggle: (k, on) => (on ? c.add(k) : c.delete(k)), contains: (k) => c.has(k) }; }
@@ -81,7 +92,7 @@ function runVaultApp({ health, vault }) {
     const posts = [];
     const reply = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
     const window = {
-        OVVault: { DEFAULT_ITERATIONS: 600000 },
+        OVVault: { DEFAULT_ITERATIONS: 600000, ...vaultApi },
         crypto: { subtle: {}, getRandomValues: (a) => a },
         addEventListener() {},
         fetch(url, opts = {}) {
@@ -89,6 +100,7 @@ function runVaultApp({ health, vault }) {
             if (url === '/auth/me') return reply({ user: { username: 'alice' } });
             if (url === '/api/v1/me') return reply({ subject: 'alice' });
             if (url === '/api/v1/vault') return reply({ vault });
+            if (url === '/api/v1/vault/sync' && syncBody) return reply(syncBody);
             if (url.startsWith('/api/v1/files')) return reply({ items: [] });
             return new Promise(() => {});
         },
@@ -122,4 +134,27 @@ test('without vault-health.js a new vault password is not taken unjudged; with i
     };
     assert.deepEqual(await make(false, 'Gq7-vL2xRw9_Tz4mKp8sNb-long'), { msg: 'Reload this page, then make your vault.', posts: [] });
     assert.deepEqual(await make(true, 'hunter22'), { msg: 'Make it longer: four words, or 16 characters or more.', posts: [] });
+});
+
+test('the mounted Health filter tells the truth about a password-less login on an http:// site', async () => {
+    // The real vault-app.js and vault-health.js; only the vault's crypto is stood in: "decrypting" an item reads its JSON.
+    const record = { v: 1, name: 'Router', uris: ['http://router.example/'], username: 'admin', password: '', totp: '', notes: '' };
+    const page = runVaultApp({
+        health: true,
+        vault: { salt: 'alice@openvibe.network', kdf: {}, protected_key: 'x', has_key_pair: true },
+        vaultApi: { unlock: async () => new Uint8Array(64), decryptText: async (data) => data },
+        syncBody: { items: [{ id: 'r1', type: 'login', revision: 1, deleted_at: null, data: JSON.stringify(record) }], folders: [] },
+    });
+    for (let i = 0; i < 10; i++) await page.settle();
+    const pw = page.mount.all().find((n) => n.tag === 'input' && n.name === 'vault-password');
+    pw.value = 'any words will do here';
+    await page.find((n) => n.tag === 'form').listeners.submit({ preventDefault() {} });
+    for (let i = 0; i < 10; i++) await page.settle();
+    const chip = page.find((n) => n.tag === 'button' && n.attrs.role === 'tab' && n.children[0] && n.children[0].textContent === 'Health');
+    assert.ok(chip, 'the Health chip is offered');
+    assert.equal(chip.children[1].textContent, '1');
+    chip.listeners.click();
+    const sum = page.find((n) => n.className === 'vault-health-sum');
+    assert.equal(sum.textContent, '1 login without https. Where a site has an https:// address, save that one instead. Checked on this device only.');
+    assert.equal(page.find((n) => n.className === 'vault-issue').textContent, 'Site opens without https');
 });
