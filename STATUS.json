@@ -21,8 +21,8 @@
   "repository": "OpenVibers/OpenVibe.Locker",
   "stage": "alpha",
   "deployed": false,
-  "contracts": "openvibe-contracts v0.491.0",
-  "sdk": "openvibe-sdk v0.239.0",
-  "shared": "openvibe-shared v4.495.0",
-  "updated": "2026-12-23"
+  "contracts": "openvibe-contracts v0.493.0",
+  "sdk": "openvibe-sdk v0.240.0",
+  "shared": "openvibe-shared v4.500.0",
+  "updated": "2026-12-24"
 }
