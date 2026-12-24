@@ -131,15 +131,16 @@ test('the account export carries the vault, still encrypted; deleting the accoun
     assert.equal(await ctx.db.value('SELECT count(*)::int FROM locker_vault_items WHERE owner=$1', [SUBJECT]), 0);
 });
 
-test('/passwords is the vault app (vault-core + vault-cipher + paper-sheet + vault-app), not the old envelope form', async (t) => {
+test('/passwords is the vault app (vault-core + vault-cipher + vault-health + paper-sheet + vault-app), not the old envelope form', async (t) => {
     const ctx = await boot();
     t.after(() => ctx.close());
     const html = await (await ctx.request('GET', '/passwords')).text();
     assert.match(html, /<section id="vault" class="vault"/);
     // The whole deferred order, so a script added to the page has to be placed here on purpose: the cipher layout and the
-    // paper sheet (plan 394) before the app that reads window.OVVaultCipher and window.OVPaperSheet once, and the app last.
+    // health check (plan 320), the hardware key marks (plan 321) and the paper sheet (plan 394) before the app that reads
+    // window.OVVaultCipher, window.OVVaultHealth, window.OVHardwareKeys and window.OVPaperSheet once, and the app last.
     const deferred = [...html.matchAll(/<script\b[^>]*\bdefer\b[^>]*>/g)].map((m) => (m[0].match(/src="([^"?]+)/) || [])[1]);
-    assert.deepEqual(deferred.filter((src) => src.startsWith('/js/')), ['/js/vault-core.js', '/js/vault-cipher.js', '/js/hardware-keys.js', '/js/paper-sheet.js', '/js/vault-app.js'], 'the page scripts, complete and in order');
+    assert.deepEqual(deferred.filter((src) => src.startsWith('/js/')), ['/js/vault-core.js', '/js/vault-cipher.js', '/js/vault-health.js', '/js/hardware-keys.js', '/js/paper-sheet.js', '/js/vault-app.js'], 'the page scripts, complete and in order');
     assert.equal(deferred.at(-1), '/js/vault-app.js', 'the app runs after every other deferred script');
     assert.ok(!html.includes('id="login-form"') && !html.includes('id="items"'), 'the old form and list are gone');
     const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public/js/app.js'), 'utf8');

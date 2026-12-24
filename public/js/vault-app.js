@@ -9,10 +9,15 @@
     const C = window.OVVaultCipher;
     const sealItem = async (kind, record) => (C ? JSON.stringify(await C.toCipher(V, kind, record, st.key)) : V.encrypt(JSON.stringify(record), st.key));
     const openItem = async (data) => (C && C.isCipher(data) ? C.fromCipher(V, data, st.key) : JSON.parse(await V.decryptText(data, st.key)));
+    // Vault health (plan 320): weak, reused and http-only logins, found in this tab from the opened items (vault-health.js).
+    // Optional like the cipher and the paper sheet: a page that did not load it (the previous release's HTML beside this
+    // script, cached for an hour, or a failed load) still opens the vault, without the Health filter.
+    const H = window.OVVaultHealth || null;
     const mount = document.getElementById('vault');
     if (!mount || !V || !window.crypto || !crypto.subtle) return;
-    const L = window.OVLocker, S = window.OVPaperSheet, H = window.OVHardwareKeys;
-    const st = { vault: null, key: null, items: [], folders: [], filter: 'all', search: '', editing: null, sheet: null, sheetView: null, salt: '', old: [], lockTimer: 0 };
+    // The hardware key marks (plan 321, hardware-keys.js). Optional too: without it the editor passes the fields through.
+    const L = window.OVLocker, S = window.OVPaperSheet, HK = window.OVHardwareKeys || null;
+    const st = { vault: null, key: null, items: [], folders: [], filter: 'all', search: '', editing: null, sheet: null, sheetView: null, salt: '', old: [], lockTimer: 0, health: null };
     // One gate for the page: an approval holds only for the preview on screen, and closing, editing or locking withdraws it.
     const sheetGate = S ? S.gate() : null;
 
@@ -39,15 +44,8 @@
         n.textContent = text; n.classList.toggle('error', !!bad);
         clearTimeout(say.t); say.t = setTimeout(() => { if (n.textContent === text) n.textContent = ''; }, bad ? 9000 : 3500);
     }
-    function score(pw) {
-        // The kit's words (ov-locker.js): four words, or 16 characters or more, is good.
-        const s = String(pw || '');
-        const words = s.trim().split(/\s+/).filter((w) => w.length >= 3).length;
-        const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9\s]/].filter((r) => r.test(s)).length;
-        let n = s.length >= 20 || words >= 5 ? 4 : s.length >= 16 || words >= 4 ? 3 : s.length >= 12 && kinds >= 3 ? 3 : s.length >= 10 ? 2 : s.length >= 6 ? 1 : 0;
-        if (/^(.)\1+$/.test(s) || /^(password|123456|qwerty)/i.test(s)) n = Math.min(n, 1);
-        return { n, words: ['', 'Too easy to guess', 'Getting there', 'Good', 'Strong'][n] || '' };
-    }
+    // One strength rule (vault-health.js). Without it a new vault password cannot be judged, so making one asks for a reload.
+    const score = (pw) => (H ? H.strength(pw) : null);
     function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } }
     function generate() {
         const bytes = crypto.getRandomValues(new Uint8Array(18));
@@ -84,7 +82,8 @@
     // ── the key: never stored, forgotten after 15 minutes without a touch ─────
     function lock(why) {
         if (st.key) st.key.fill(0);
-        st.key = null; st.items = []; st.folders = []; st.editing = null;
+        if (st.filter === 'health') st.filter = 'all';
+        st.key = null; st.items = []; st.folders = []; st.health = null; st.editing = null;
         dropSheet();
         draw();
         if (why) say(why);
@@ -105,6 +104,7 @@
         const folders = [];
         for (const f of sync.folders) { let name = ''; try { name = await V.decryptText(f.name, st.key); } catch { name = 'A folder'; } folders.push({ row: f, name }); }
         st.items = items; st.folders = folders;
+        st.health = H && H.check(items.map((it) => ({ id: it.row.id, type: it.row.type, deleted: !!it.row.deleted_at, broken: !!it.data.broken, data: it.data })));
     }
     async function sync() {
         const s = await api('/api/v1/vault/sync');
@@ -170,14 +170,16 @@
         const b = field('The same again', secretInput({ autocomplete: 'new-password', name: 'vault-password-again' }));
         const msg = el('p', 'ovl-msg', null, { 'aria-live': 'polite' });
         const go = el('button', 'ovl-btn is-primary', 'Make my vault', { type: 'submit' });
-        a.input.addEventListener('input', () => { const s = score(a.input.value); meter.dataset.score = String(s.n); meter.lastChild.textContent = s.words; });
+        a.input.addEventListener('input', () => { const s = score(a.input.value) || { n: 0, words: '' }; meter.dataset.score = String(s.n); meter.lastChild.textContent = s.words; });
         form.append(a.wrap, b.wrap, msg, go);
         // 12-13 (Codex's note #669: an account with no vault saw nothing of Bitwarden's apps): say they come next.
         const after = el('p', 'ovl-lead vault-next', "Then use it in Bitwarden's own apps too (the browser extension, the phone and desktop apps): turn on Bitwarden's apps in your vault once it is made.");
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             msg.classList.remove('is-bad'); msg.textContent = '';
-            if (score(a.input.value).n < 3) { msg.textContent = 'Make it longer: four words, or 16 characters or more.'; msg.classList.add('is-bad'); return; }
+            const s = score(a.input.value);
+            if (!s) { msg.textContent = 'Reload this page, then make your vault.'; msg.classList.add('is-bad'); return; }
+            if (s.n < 3) { msg.textContent = 'Make it longer: four words, or 16 characters or more.'; msg.classList.add('is-bad'); return; }
             if (a.input.value !== b.input.value) { msg.textContent = 'The two do not match.'; msg.classList.add('is-bad'); return; }
             const done = busy(go, 'Locking it with your password…');
             try {
@@ -227,7 +229,8 @@
         a.input.focus({ preventScroll: true });
     }
 
-    const KINDS = [['all', 'All'], ['login', 'Logins'], ['codes', 'Codes'], ['note', 'Notes'], ['trash', 'Trash']];
+    const KINDS = [['all', 'All'], ['login', 'Logins'], ['codes', 'Codes'], ['note', 'Notes'], ['health', 'Health'], ['trash', 'Trash']];
+    const issuesOf = (it) => (st.health && st.health.issues.get(it.row.id)) || null;
     function shown() {
         const q = st.search.trim().toLocaleLowerCase();
         return st.items.filter((it) => {
@@ -236,12 +239,14 @@
             if (st.filter === 'login' && it.row.type !== 'login') return false;
             if (st.filter === 'note' && it.row.type !== 'note') return false;
             if (st.filter === 'codes' && !it.data.totp) return false;
+            if (st.filter === 'health' && !issuesOf(it)) return false;
             if (!q) return true;
             const d = it.data;
             return [d.name, d.username, (d.uris || []).join(' '), d.notes].join(' ').toLocaleLowerCase().includes(q);
         }).sort((x, y) => String(x.data.name || hostOf((x.data.uris || [])[0]) || '').localeCompare(String(y.data.name || hostOf((y.data.uris || [])[0]) || '')));
     }
     function countOf(kind) {
+        if (kind === 'health') return st.health ? st.health.total : 0;
         return st.items.filter((it) => (kind === 'trash' ? !!it.row.deleted_at : !it.row.deleted_at) && (kind === 'all' || kind === 'trash' || (kind === 'codes' ? !!it.data.totp : it.row.type === kind))).length;
     }
 
@@ -278,7 +283,8 @@
         const chips = el('div', 'vault-chips', null, { role: 'tablist', 'aria-label': 'Show' });
         for (const [k, label] of KINDS) {
             const n = countOf(k);
-            if (k !== 'all' && k !== st.filter && !n) continue;
+            // Health shows once there is a password to check, so "all good" can be seen too.
+            if (k !== 'all' && k !== st.filter && !n && !(k === 'health' && st.health && st.health.checked)) continue;
             const c = el('button', 'vault-chip', null, { type: 'button', role: 'tab', 'aria-selected': String(st.filter === k) });
             c.append(el('span', null, label), el('span', 'vault-chip-n', String(n)));
             c.addEventListener('click', () => { st.filter = k; draw(); });
@@ -336,7 +342,9 @@
     function drawList(list) {
         list.replaceChildren();
         const items = shown();
+        if (st.filter === 'health') list.append(el('p', 'vault-health-sum', H.summary(st.health)));
         if (!items.length) {
+            if (st.filter === 'health' && !st.search) return;
             const empty = !st.items.some((it) => !it.row.deleted_at);
             list.append(el('p', 'empty', st.filter === 'trash' ? 'The trash is empty. Things you delete wait here 30 days.' : st.search ? 'Nothing matches that.' : empty ? 'Nothing here yet. Add your first login, or move your older ones in below.' : 'Nothing of this kind yet.'));
             return;
@@ -355,6 +363,7 @@
         body.append(el('h3', null, title));
         if (type === 'login') body.append(el('p', null, d.username || (host && d.name ? host : 'No username')));
         else body.append(el('p', null, 'Note'));
+        if (st.filter === 'health' && issuesOf(it)) body.append(el('p', 'vault-issue', H.words(issuesOf(it))));
         if (d.totp && !it.row.deleted_at) {
             const code = el('p', 'login-code', 'Code · …', { 'data-totp': d.totp });
             body.append(code);
@@ -405,8 +414,8 @@
     // ── the second hardware key (plan 321): what is on the first key, and what is left to copy, most important first ──
     // Only names and marks: never a code, secret or password. Shown once a login is marked on the first key.
     function drawCoverage() {
-        if (!H) return;
-        const c = H.coverage(st.items);
+        if (!HK) return;
+        const c = HK.coverage(st.items);
         if (!c.onFirst) return;
         const box = el('section', 'panel vault-keys', null, { 'aria-label': 'Second hardware key' });
         box.append(el('h2', null, 'Second hardware key'),
@@ -417,7 +426,7 @@
             for (const x of c.left) {
                 const li = el('li');
                 const words = el('span', null, x.title);
-                words.append(el('small', null, ` ${H.label(x.priority)} · ${x.second === 'pending' ? 'Copying' : 'Not started'}`));
+                words.append(el('small', null, ` ${HK.label(x.priority)} · ${x.second === 'pending' ? 'Copying' : 'Not started'}`));
                 const it = st.items.find((i) => i.row.id === x.id);
                 const b = el('button', null, 'Edit', { type: 'button', 'aria-label': `Edit ${x.title}` });
                 b.addEventListener('click', () => it && edit(it));
@@ -477,9 +486,9 @@
             form.append(site.wrap, user.wrap, pass.wrap, totp.wrap);
         }
         // The hardware key marks (hardware-keys.js); they are Bitwarden custom fields, encrypted with the rest.
-        const before = H ? H.read(d) : null;
+        const before = HK ? HK.read(d) : null;
         let keys = null;
-        if (H && ed.type === 'login') {
+        if (HK && ed.type === 'login') {
             keys = el('details', 'vault-keys-edit');
             if (before.first) keys.open = true;
             keys.append(el('summary', null, 'Hardware keys'));
@@ -487,7 +496,7 @@
             const firstLabel = el('label', 'vault-check'); firstLabel.append(first, el('span', null, 'On the first key'));
             const pick = (name, options, value) => { const s = el('select', 'ovl-input', null, { name }); for (const [v, t] of options) s.append(new Option(t, v, false, v === value)); return s; };
             const second = field('Second key', pick('key2', [['', 'Not started'], ['pending', 'Copying'], ['confirmed', 'Confirmed: a code from it worked']], before.second));
-            const priority = field('Priority', pick('keyPriority', [['', 'No priority']].concat(H.PRIORITIES), before.priority));
+            const priority = field('Priority', pick('keyPriority', [['', 'No priority']].concat(HK.PRIORITIES), before.priority));
             keys.append(firstLabel, second.wrap, priority.wrap);
             keys.marks = () => ({ first: first.checked, second: second.input.value, priority: priority.input.value });
             form.append(keys);
@@ -524,9 +533,9 @@
                 if (!record.name && !uri) { msg.textContent = 'Give it a name or a website.'; msg.classList.add('is-bad'); return; }
             } else if (!record.name && !record.notes.trim()) { msg.textContent = 'Write something first.'; msg.classList.add('is-bad'); return; }
             if (keys) {
-                const marks = keys.marks(), why = H.check(before, marks);
+                const marks = keys.marks(), why = HK.check(before, marks);
                 if (why) { msg.textContent = why; msg.classList.add('is-bad'); keys.open = true; return; }
-                record.fields = H.write(d, marks);
+                record.fields = HK.write(d, marks);
             } else if (Array.isArray(d.fields)) record.fields = d.fields;
             const done = busy(save, 'Saving…');
             try {
