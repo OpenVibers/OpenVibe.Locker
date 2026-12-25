@@ -398,7 +398,7 @@
                     if (v) { v.panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); v.pw.focus({ preventScroll: true }); }
                 }).setAttribute('data-sheet', String(it.row.id));
             }
-            act('Edit', () => edit(it));
+            act('Edit', () => { dropSheet(); edit(it); });
         }
         r.append(mark, body);
         if (quick) r.append(quick);
@@ -406,8 +406,9 @@
         return r;
     }
 
+    // Opens the editor on one item. Each caller withdraws the paper sheet first (dropSheet), as Add and Lock do.
     function edit(it) {
-        dropSheet(); st.editing = { id: it.row.id, revision: it.row.revision, type: it.row.type, data: Object.assign({}, it.data) }; draw();
+        st.editing = { id: it.row.id, revision: it.row.revision, type: it.row.type, data: Object.assign({}, it.data) }; draw();
         const ed = mount.querySelector('.vault-editor'); if (ed) ed.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 
@@ -429,7 +430,7 @@
                 words.append(el('small', null, ` ${HK.label(x.priority)} · ${x.second === 'pending' ? 'Copying' : 'Not started'}`));
                 const it = st.items.find((i) => i.row.id === x.id);
                 const b = el('button', null, 'Edit', { type: 'button', 'aria-label': `Edit ${x.title}` });
-                b.addEventListener('click', () => it && edit(it));
+                b.addEventListener('click', () => { if (!it) return; dropSheet(); edit(it); });
                 li.append(words, b);
                 list.append(li);
             }
