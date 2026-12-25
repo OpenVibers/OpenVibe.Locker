@@ -192,11 +192,16 @@ const { boot, SUBJECT, OTHER, locker } = require('./helpers');
             await p.evaluate(() => dispatchEvent(new Event('afterprint')));
             assert.equal(await p.locator('.paper-print').count(), 0, `${at}: the printed copy is gone after printing`);
             assert.equal(secretOnPaper(await printing()), false, `${at}: after printing, Print again puts no secret on paper`);
+            // The approval is spent: the password is not left in the field, so Approve again starts no check at all (a check
+            // under way disables the button at once; a print after it would only come once the key is derived, too late to see).
+            assert.equal(await sheet.locator('input[name=vault-password]').inputValue(), '', `${at}: the vault password is not kept after an approval`);
             await sheet.locator('button[type=submit]').click();
+            assert.equal(await sheet.locator('button[type=submit]').isEnabled(), true, `${at}: another copy needs the vault password again`);
             assert.equal(await p.evaluate(() => window.__prints), 1, `${at}: another copy needs the vault password again`);
             await sheet.locator('input[name=vault-password]').fill(vaultPassword);
             await sheet.locator('button[type=submit]').click();
             await p.waitForFunction(() => window.__prints >= 2, null, { timeout: 60000 });
+            await sheet.locator('button[type=submit]:enabled').waitFor({ timeout: 60000 });
             assert.equal(await p.evaluate(() => window.__prints), 2, `${at}: a second approval prints exactly one more copy`);
             assert.equal(await p.locator('.paper-print').count(), 1, `${at}: one copy waits for the printer, never two`);
             await run.context.close();
