@@ -137,10 +137,10 @@ test('/passwords is the vault app (vault-core + vault-cipher + vault-health + pa
     const html = await (await ctx.request('GET', '/passwords')).text();
     assert.match(html, /<section id="vault" class="vault"/);
     // The whole deferred order, so a script added to the page has to be placed here on purpose: the cipher layout and the
-    // health check (plan 320) and the paper sheet (plan 394) before the app that reads window.OVVaultCipher, window.OVVaultHealth
-    // and window.OVPaperSheet once, and the app last.
+    // health check (plan 320), the account list and the paper sheet (plan 394) before the app that reads window.OVVaultCipher,
+    // window.OVVaultHealth, window.OVRegister and window.OVPaperSheet once, and the app last.
     const deferred = [...html.matchAll(/<script\b[^>]*\bdefer\b[^>]*>/g)].map((m) => (m[0].match(/src="([^"?]+)/) || [])[1]);
-    assert.deepEqual(deferred.filter((src) => src.startsWith('/js/')), ['/js/vault-core.js', '/js/vault-cipher.js', '/js/vault-health.js', '/js/paper-sheet.js', '/js/vault-app.js'], 'the page scripts, complete and in order');
+    assert.deepEqual(deferred.filter((src) => src.startsWith('/js/')), ['/js/vault-core.js', '/js/vault-cipher.js', '/js/vault-health.js', '/js/account-register.js', '/js/paper-sheet.js', '/js/vault-app.js'], 'the page scripts, complete and in order');
     assert.equal(deferred.at(-1), '/js/vault-app.js', 'the app runs after every other deferred script');
     assert.ok(!html.includes('id="login-form"') && !html.includes('id="items"'), 'the old form and list are gone');
     const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public/js/app.js'), 'utf8');
