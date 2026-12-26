@@ -87,5 +87,20 @@ html[data-ov-motion=off] .vault-row,html[data-ov-motion=off] .vault-form{animati
 .paper-sheet-mark{unicode-bidi:isolate}
 .paper-sheet-mark::after{content:"\27E8" attr(data-char) "\27E9";margin-inline:.15em;font-size:.5em;font-weight:600;letter-spacing:0;vertical-align:middle;color:var(--lk-muted)}
 .paper-sheet .paper-sheet-text{margin:0;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:15px;line-height:1.5;color:var(--lk-text);white-space:pre-wrap;word-break:break-word}
+/* The account register (plan 394): no secret, so it prints from its own button; a row reflows, it never scrolls sideways. */
+.vault-register{display:grid;gap:10px;margin-top:16px;min-width:0}
+.vault-register h2,.vault-register>p{margin:0}
+.vault-register>p{color:var(--lk-muted)}
+.vault-register .actions{display:flex;flex-wrap:wrap;gap:8px}
+.vault-register .actions button{min-height:44px}
+.paper-register-list{display:grid;margin:0;padding:0;list-style:none}
+.paper-register-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--lk-border);break-inside:avoid}
+.paper-register-row:last-child{border-bottom:0}
+.paper-register-who{min-width:0}
+.paper-sheet .paper-register-name{font-weight:700;font-size:16px;color:var(--lk-text)}
+.paper-sheet .paper-register-sub{font-size:14px;color:var(--lk-muted)}
+.paper-sheet .paper-register-2fa{font-size:13px;font-weight:600;white-space:nowrap;color:var(--lk-muted)}
+.paper-sheet .paper-register-2fa.is-on{color:var(--lk-text)}
+@media (max-width:420px){.paper-register-row{grid-template-columns:minmax(0,1fr)}.paper-sheet .paper-register-2fa{white-space:normal}}
 .paper-print{display:none}
 @media print{html:has(.paper-print){color-scheme:light!important;background:Canvas!important}html:has(.paper-print) body{background:none!important}body:has(.paper-print)>:not(.paper-print){display:none!important}.paper-print{display:block;color-scheme:light}.paper-print .paper-sheet{border-color:GrayText;background:none;color:CanvasText}.paper-print .paper-sheet *,.paper-print .paper-sheet-mark::after{color:CanvasText}.paper-print .paper-sheet-code{font-size:30px}.vault-sheet-preview{display:none!important}}
