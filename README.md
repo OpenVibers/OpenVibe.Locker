@@ -26,6 +26,9 @@ Locker tenant. [Launch handoff](deploy/LAUNCH.md) names the exact configuration,
 - `/drive`: encrypted files, folders, rename and delete. Names appear only after the browser decrypts them.
 - `/passwords`: browser-encrypted logins, password generation, TOTP, local search and CSV import. Each breach check
   asks before sending only the first five SHA-1 hex characters to Have I Been Pwned. Password logins cannot be shared.
+  A login can carry hardware key marks (on the first key; second key copying or confirmed; a priority), kept as
+  encrypted Bitwarden custom fields, and the Second hardware key panel lists what is left to copy, most important
+  first, with names only. An entry is never taken off the first key. Edits keep every custom field.
 - `/files/:id`: open, download, rename, the people Share sheet, and Report.
 - `/sends`: create a link-locked file or note, choose 1 hour to 30 days and an optional download-attempt limit.
 - `/s/:id#k=<base64url>`: anonymous opening; the key never leaves the fragment. Each content request consumes a claim,

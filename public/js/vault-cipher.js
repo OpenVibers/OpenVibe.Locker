@@ -7,8 +7,9 @@
    ever stored in the clear. vault-app.js reads both, writes v2 and moves v1 items to v2 at unlock.
 
      toCipher(V, kind, record, key)   { v: 2, type, name, notes, login?: { username, password, totp, uris: [{ uri, match }] },
-                                        secureNote?: { type: 0 } }   (every string an EncString)
-     fromCipher(V, data, key)         the record vault-app draws: { name, notes, username, password, totp, uris }; an item
+                                        secureNote?: { type: 0 }, fields?: [{ name, value, type, linkedId }] }
+                                      (every string an EncString)
+     fromCipher(V, data, key)         the record vault-app draws: { name, notes, username, password, totp, uris, fields }; an item
                                       with its own key (Bitwarden's apps: cipher.key) is opened with that
      isCipher(data)                   a v2 item (JSON) rather than a v1 EncString
 */
@@ -52,6 +53,16 @@
         } else if (kind === 'note') {
             out.secureNote = { type: 0 };
         }
+        // Custom fields (Bitwarden's, and the hardware key marks in hardware-keys.js) go back as they came: an edit here
+        // used to drop every one of them (12-23).
+        if (Array.isArray(r.fields) && r.fields.length) {
+            out.fields = [];
+            for (var j = 0; j < r.fields.length; j++) {
+                var f = r.fields[j] || {};
+                out.fields.push({ name: await encOrNull(V, f.name, key), value: await encOrNull(V, f.value, key),
+                    type: Number.isInteger(f.type) ? f.type : 0, linkedId: Number.isInteger(f.linkedId) ? f.linkedId : null });
+            }
+        }
         return out;
     }
 
@@ -71,6 +82,14 @@
             r.uris = [];
             var list = Array.isArray(c.login.uris) ? c.login.uris : [];
             for (var i = 0; i < list.length; i++) if (list[i] && list[i].uri) r.uris.push(await V.decryptText(list[i].uri, key));
+        }
+        if (Array.isArray(c.fields)) {
+            r.fields = [];
+            for (var j = 0; j < c.fields.length; j++) {
+                var f = c.fields[j] || {};
+                r.fields.push({ name: await decOrEmpty(V, f.name, key), value: await decOrEmpty(V, f.value, key),
+                    type: Number.isInteger(f.type) ? f.type : 0, linkedId: Number.isInteger(f.linkedId) ? f.linkedId : null });
+            }
         }
         return r;
     }

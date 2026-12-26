@@ -137,6 +137,29 @@ const { boot, SUBJECT, OTHER, locker } = require('./helpers');
         assert.equal(/browser-only-password|older-browser-password|alice@example|purple tractor/.test(vaultRows), false, 'the vault stays opaque in the database');
         assert.equal(await page.locator('[data-totp]').count(), 1, 'TOTP is computed in the browser');
         assert.match(await page.locator('.login-code').textContent(), /^Code · \d{3} \d{3} · \d+s$/);
+        // The second hardware key (plan 321): marked on the first key, the login is listed as left to copy; taking it off
+        // the first key is refused; the panel and the marks fit 390 px with 44 px targets.
+        await page.locator('.vault-row').filter({ has: page.locator('h3', { hasText: /^Example$/ }) }).getByRole('button', { name: 'Edit', exact: true }).click();
+        await page.locator('.vault-keys-edit summary').click();
+        await page.locator('.vault-keys-edit input[name=key1]').check();
+        await page.locator('.vault-keys-edit select[name=keyPriority]').selectOption('identity');
+        await page.locator('.vault-form button[type=submit]').click();
+        await page.locator('.vault-keys li').waitFor({ timeout: 30000 });
+        assert.match(await page.locator('.vault-keys').textContent(), /0 of 1 on the first key are confirmed on the second\. 0 copying, 1 not started\..*Example Identity and email · Not started/s);
+        assert.equal(/Identity|Hardware key|identity/.test(JSON.stringify(await t.db.many('SELECT * FROM locker_vault_items'))), false, 'the marks are ciphertext too');
+        await page.locator('.vault-keys li button').click();
+        await page.locator('.vault-keys-edit input[name=key1]').uncheck();
+        await page.locator('.vault-form button[type=submit]').click();
+        assert.match(await page.locator('.vault-form .ovl-msg').textContent(), /never takes an entry off/);
+        for (const width of [390, 1280]) {
+            await page.setViewportSize({ width, height: 900 });
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `hardware keys ${width}: overflow`);
+            const small = await page.locator('.vault-keys button,.vault-keys-edit summary,.vault-check,.vault-keys-edit .ov-sel').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.outerHTML.slice(0, 90)));
+            assert.deepEqual(small, [], 'hardware key targets are at least 44px');
+            await page.screenshot({ animations: 'disabled', timeout: 60000, path: path.join(out, `hardware-keys-${width}-light.png`), fullPage: true });
+        }
+        await page.locator('.vault-form button', { hasText: 'Cancel' }).click();
+        console.log('Browser hardware key marks passed: marked on the first key, listed by priority, never taken off it.');
         await page.locator('.vault-bar >> text=Lock').click();
         await page.locator('#vault input[name=vault-password]').fill('purple tractor seven lanterns');
         await page.locator('#vault button[type=submit]').click();

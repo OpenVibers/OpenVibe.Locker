@@ -104,3 +104,17 @@ html[data-ov-motion=off] .vault-row,html[data-ov-motion=off] .vault-form{animati
 @media (max-width:420px){.paper-register-row{grid-template-columns:minmax(0,1fr)}.paper-sheet .paper-register-2fa{white-space:normal}}
 .paper-print{display:none}
 @media print{html:has(.paper-print){color-scheme:light!important;background:Canvas!important}html:has(.paper-print) body{background:none!important}body:has(.paper-print)>:not(.paper-print){display:none!important}.paper-print{display:block;color-scheme:light}.paper-print .paper-sheet{border-color:GrayText;background:none;color:CanvasText}.paper-print .paper-sheet *,.paper-print .paper-sheet-mark::after{color:CanvasText}.paper-print .paper-sheet-code{font-size:30px}.vault-sheet-preview{display:none!important}}
+/* The second hardware key (plan 321): what is left to copy, and the marks in the editor (js/hardware-keys.js). */
+.vault-keys{display:grid;gap:10px;margin-top:16px;min-width:0}
+.vault-keys h2,.vault-keys p{margin:0}
+.vault-keys-left{margin:0;padding:0;list-style:none;display:grid;min-width:0}
+.vault-keys-left li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--lk-border);min-width:0}
+.vault-keys-left li>span{min-width:0;overflow-wrap:anywhere}
+.vault-keys-left small{display:block;color:var(--lk-muted);font-size:13.5px}
+.vault-keys-left button{flex:none;min-height:44px}
+.vault-keys-rule{color:var(--lk-muted);font-size:14px}
+.vault-keys-edit>*+*{margin-top:10px}
+.vault-keys-edit summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600}
+.vault .vault-check{display:flex;align-items:center;gap:10px;min-height:44px;margin:0;cursor:pointer}
+.vault-keys-edit .ov-sel{min-height:44px}
+.vault .vault-check input{flex:none;width:22px;height:22px;min-height:0;margin:0;padding:0;accent-color:var(--ovl-accent)}
