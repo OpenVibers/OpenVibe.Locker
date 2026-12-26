@@ -16,8 +16,8 @@
     const mount = document.getElementById('vault');
     if (!mount || !V || !window.crypto || !crypto.subtle) return;
     // The hardware key marks (plan 321, hardware-keys.js). Optional too: without it the editor passes the fields through.
-    const L = window.OVLocker, S = window.OVPaperSheet, HK = window.OVHardwareKeys || null;
-    const st = { vault: null, key: null, items: [], folders: [], filter: 'all', search: '', editing: null, sheet: null, sheetView: null, salt: '', old: [], lockTimer: 0, health: null };
+    const L = window.OVLocker, S = window.OVPaperSheet, R = window.OVRegister, HK = window.OVHardwareKeys || null;
+    const st = { vault: null, key: null, items: [], folders: [], filter: 'all', search: '', editing: null, sheet: null, sheetView: null, registerOpen: false, salt: '', old: [], lockTimer: 0, health: null };
     // One gate for the page: an approval holds only for the preview on screen, and closing, editing or locking withdraws it.
     const sheetGate = S ? S.gate() : null;
 
@@ -83,6 +83,7 @@
     function lock(why) {
         if (st.key) st.key.fill(0);
         if (st.filter === 'health') st.filter = 'all';
+        st.registerOpen = false;
         st.key = null; st.items = []; st.folders = []; st.health = null; st.editing = null;
         dropSheet();
         draw();
@@ -298,6 +299,7 @@
         drawList(list);
         drawCoverage();
         drawOld();
+        drawRegister();
         drawBitwarden();
     }
 
@@ -627,14 +629,46 @@
         st.sheetView = view;
         box.append(panel);
     }
-    function printSheet(sheet) {
+    function printSheet(sheet) { printCopy(S.render(document, sheet)); }
+    // The one way to the printer: only this copy prints (locker.css), and it is gone once printing is done.
+    function printCopy(node) {
         document.querySelectorAll('.paper-print').forEach((n) => n.remove());
         const copy = el('div', 'paper-print');
-        copy.append(S.render(document, sheet));
+        copy.append(node);
         document.body.append(copy);
         const gone = () => { copy.remove(); removeEventListener('afterprint', gone); };
         addEventListener('afterprint', gone);
         window.print();
+    }
+
+    // ── the account register (plan 394): every login's site, username and two-factor, never a secret ──
+    // It holds no secret (account-register.js), so it has its own Print button and no approval step.
+    function drawRegister() {
+        if (!R) return;
+        const rows = R.rowsOf(st.items), missing = R.unopened(st.items);
+        if (!rows.length && !missing) return;
+        const box = el('section', 'panel vault-register', null, { 'aria-label': 'Account list' });
+        // A login this device could not open is not a row: the list says it is missing rather than claim to be all of them.
+        const which = missing ? `${rows.length} of your ${rows.length + missing} logins` : `All ${rows.length} login${rows.length === 1 ? '' : 's'}`;
+        box.append(el('h2', null, 'Account list'),
+            el('p', null, `${which}: the site, the username and whether it has two-factor. No passwords, codes or notes, so it is safe to print.${missing ? ` ${R.missingLine(missing)}` : ''}`));
+        const acts = el('div', 'actions');
+        const show = el('button', null, st.registerOpen ? 'Hide list' : 'Show list', { type: 'button', 'aria-expanded': String(st.registerOpen), 'aria-controls': 'vault-register-view' });
+        const print = el('button', 'primary', 'Print list', { type: 'button', 'data-register-print': '' });
+        const view = el('div', 'vault-register-view', null, { id: 'vault-register-view', hidden: !st.registerOpen });
+        if (st.registerOpen) view.append(R.render(document, rows, { unopened: missing }));
+        show.addEventListener('click', () => {
+            st.registerOpen = !st.registerOpen;
+            show.textContent = st.registerOpen ? 'Hide list' : 'Show list';
+            show.setAttribute('aria-expanded', String(st.registerOpen));
+            view.replaceChildren();
+            if (st.registerOpen) view.append(R.render(document, R.rowsOf(st.items), { unopened: R.unopened(st.items) }));
+            view.hidden = !st.registerOpen;
+        });
+        print.addEventListener('click', () => printCopy(R.render(document, R.rowsOf(st.items), { date: new Date().toLocaleDateString(), unopened: R.unopened(st.items) })));
+        acts.append(print, show);
+        box.append(acts, view);
+        mount.append(box);
     }
 
     // ── logins saved before the vault ────────────────────────────────────────
