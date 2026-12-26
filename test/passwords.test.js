@@ -54,13 +54,13 @@ test('import keeps web origins only and adds https:// to a bare host', () => {
         { type: 1, name: 'An app', login: { username: 'me', password: 'p2', uris: [] } },
         { type: 2, name: 'A note', notes: 'secure note' },
     ] });
-    const a = P.parseImport(bw, 'bitwarden.json');
+    const a = P.parseImport(bw, 'bitwarden.json', { notes: true });
     assert.strictEqual(a.format, 'bitwarden');
-    assert.strictEqual(a.records.length, 2);
+    assert.strictEqual(a.records.length, 3);
     assert.deepStrictEqual([a.records[0].site, a.records[0].username, a.records[0].name], ['https://github.com', 'OpenVibers', 'GitHub']);
     assert.ok(a.records[0].totp.startsWith('otpauth://'), 'its authenticator comes along');
     assert.strictEqual(a.records[1].site, '', 'a login without a website keeps its name');
-    assert.strictEqual(a.skipped, 1, 'a secure note is counted, not imported as a login');
+    assert.deepStrictEqual([a.records[2].kind, a.records[2].notes, a.skipped], ['note', 'secure note', 0], 'a secure note comes in as a note (plan 322)');
     assert.throws(() => P.parseImport(JSON.stringify({ encrypted: true, data: 'x' })), /encrypted/);
     const o = P.parseImport('otpauth://totp/Stripe:alex%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Stripe\nnot a link\n');
     assert.deepStrictEqual([o.format, o.records.length, o.records[0].name, o.records[0].username, o.skipped], ['otpauth', 1, 'Stripe', 'alex@example.com', 1]);

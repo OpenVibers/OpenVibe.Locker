@@ -354,7 +354,7 @@
         // Bitwarden JSON, a CSV from any manager, or authenticator otpauth:// links (passwords.js parseImport).
         const parsed = LockerPasswords.parseImport(await file.text(), file.name);
         uploadsAllowed(); await L.ensure(); let saved = 0, skipped = parsed.skipped;
-        for (const r of parsed.records) {
+        for (const r of parsed.records.filter((x) => x.kind !== 'note')) { // the old login list holds logins only
             const record = { version: 1, name: r.name || '', site: r.site || '', username: r.username || '', password: r.password || '', totp: r.totp || '', notes: r.notes || '' };
             await uploadFile(new File([JSON.stringify(record)], 'login.json', { type: 'application/json' }), { login: true }); saved++;
         }
