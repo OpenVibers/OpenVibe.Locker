@@ -29,7 +29,8 @@ Locker tenant. [Launch handoff](deploy/LAUNCH.md) names the exact configuration,
 - `/files/:id`: open, download, rename, the people Share sheet, and Report.
 - `/sends`: create a link-locked file or note, choose 1 hour to 30 days and an optional download-attempt limit.
 - `/s/:id#k=<base64url>`: anonymous opening; the key never leaves the fragment. Each content request consumes a claim,
-  including disconnected downloads. GET metadata and HEAD do not consume one.
+  including disconnected downloads. GET metadata and HEAD do not consume one. A Send whose last allowed download was
+  claimed is erased a day later (or at its expiry, if sooner); an erased Send answers 410.
 - `/recovery`: Shared setup, passphrase or supported device passkey, and a one-time 24-word kit with print/save.
 - `/staff`: Network staff can review reports, disable items and restrict uploads.
 - `/docs`: Locked items on OpenVibe, the SDK example and API links. See [OpenAPI](public/openapi.json) and [llms.txt](public/llms.txt).

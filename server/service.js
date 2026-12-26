@@ -10,6 +10,8 @@ const { inspectFile, headerInfo } = require('./envelope');
 const { padme } = require('openvibe-sdk/locker');
 const subjectRef = (id) => ({ type: 'user', id });
 const shareRef = (id) => ({ service: 'locker', kind: 'files', id });
+// A used-up Send keeps its ciphertext this long after the last claim, so that transfer can finish, then it is erased.
+const SPENT_GRACE_MS = 86400000;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const userId = (user) => {
     const id = user && (user.subject_id || user.subject?.id || user.sub);
@@ -25,7 +27,8 @@ function createService({ db, config, network, media, now = Date.now }) {
     const tmp = path.join(config.dataDir, 'uploads');
     const wire = (r) => ({ id: r.id, kind: r.kind, parent: r.parent, envelope_bytes: r.envelope_bytes, lock: r.lock,
         created_at: r.created_at, expires_at: r.expires_at, download_limit: r.download_limit, downloads: r.downloads,
-        disabled: r.disabled, revision: r.revision });
+        disabled: r.disabled, revision: r.revision, ...(r.kind === 'send' ? { spent_at: r.spent_at || null, erases_at: eraseAt(r) } : {}) });
+    const eraseAt = (r) => new Date(Math.min(Date.parse(r.expires_at), r.spent_at ? Date.parse(r.spent_at) + SPENT_GRACE_MS : Infinity)).toISOString();
     async function account(subject, t = db) {
         await t.exec('INSERT INTO locker_accounts(subject) VALUES ($1) ON CONFLICT DO NOTHING', [subject]);
         return t.one('SELECT * FROM locker_accounts WHERE subject = $1 FOR UPDATE', [subject]);
@@ -200,8 +203,11 @@ function createService({ db, config, network, media, now = Date.now }) {
     }
     async function view(user, id, send = false) {
         if (!ID.test(id)) fail(404, 'locker.not_found', 'Item not found.');
-        const r = await db.maybe('SELECT * FROM locker_items WHERE id=$1 AND deleted_at IS NULL AND disabled=false', [id]);
+        const r = await db.maybe('SELECT * FROM locker_items WHERE id=$1', [id]);
         if (!r || (r.kind === 'send') !== send) fail(404, 'locker.not_found', 'Item not found.');
+        // An erased Send says so, rather than claiming its link was never right.
+        if (send && r.deleted_at) fail(410, 'locker.send.expired', 'This Send has expired, reached its download limit or was deleted.');
+        if (r.deleted_at || r.disabled) fail(404, 'locker.not_found', 'Item not found.');
         if (send) {
             if (Date.parse(r.expires_at) <= now() || (r.download_limit && r.downloads >= r.download_limit)) fail(410, 'locker.send.expired', 'This Send has expired or reached its download limit.');
         } else if (!user || !await shares.canView({ subject: subjectRef(userId(user)) }, shareRef(id))) fail(404, 'locker.not_found', 'Item not found.');
@@ -211,7 +217,8 @@ function createService({ db, config, network, media, now = Date.now }) {
         let r = await view(user, id, send);
         if (send) {
             // One atomic claim per fetch. A disconnected or failed transfer consumes its claim too.
-            r = await db.maybe(`UPDATE locker_items SET downloads=downloads+1 WHERE id=$1 AND kind='send' AND disabled=false AND deleted_at IS NULL
+            r = await db.maybe(`UPDATE locker_items SET downloads=downloads+1,
+                spent_at=CASE WHEN download_limit IS NOT NULL AND downloads+1>=download_limit THEN $2::timestamptz ELSE spent_at END WHERE id=$1 AND kind='send' AND disabled=false AND deleted_at IS NULL
                 AND expires_at>$2 AND (download_limit IS NULL OR downloads<download_limit) RETURNING *`, [id, iso()]);
             if (!r) fail(410, 'locker.send.expired', 'This Send has expired or reached its download limit.');
         }
@@ -235,7 +242,11 @@ function createService({ db, config, network, media, now = Date.now }) {
     async function sweep() {
         // Due rows, one bounded batch per invocation. A one-shot timer schedules the next due timestamp.
         await db.tx(async (t) => {
-            const expired = await t.many(`SELECT * FROM locker_items WHERE kind='send' AND deleted_at IS NULL AND expires_at<=$1 ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED`, [iso()]);
+            // Used up by an earlier release (no spent_at yet): start their grace now.
+            await t.exec(`UPDATE locker_items SET spent_at=$1 WHERE kind='send' AND deleted_at IS NULL AND spent_at IS NULL
+                AND download_limit IS NOT NULL AND downloads>=download_limit`, [iso()]);
+            const expired = await t.many(`SELECT * FROM locker_items WHERE kind='send' AND deleted_at IS NULL AND (expires_at<=$1 OR spent_at<=$2)
+                ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED`, [iso(), new Date(now() - SPENT_GRACE_MS).toISOString()]);
             for (const row of expired) { await account(row.owner, t); await removeIn(t, row); }
         });
         const abandoned = await db.many('SELECT * FROM locker_uploads WHERE due_at<=$1 ORDER BY due_at LIMIT 100', [iso()]);
@@ -250,10 +261,11 @@ function createService({ db, config, network, media, now = Date.now }) {
     }
     async function nextDue() {
         return db.value(`SELECT MIN(due) FROM (SELECT MIN(expires_at) due FROM locker_items WHERE kind='send' AND deleted_at IS NULL
+            UNION ALL SELECT MIN(spent_at) + make_interval(secs => ${SPENT_GRACE_MS / 1000}) FROM locker_items WHERE kind='send' AND deleted_at IS NULL
             UNION ALL SELECT MIN(due_at) FROM locker_upload_results UNION ALL SELECT MIN(due_at) FROM locker_gc UNION ALL SELECT MIN(due_at) FROM locker_uploads) q`);
     }
     return { db, config, now, iso, wire, maxPadded, maxWire, rate, standing, account, owned, create, replace, list, view, download, remove,
         removeIn, sweep, nextDue, remember, reserve, receive, putMedia, release, queue, ready, checkPeople, inspect: (b) => headerInfo(b, b.length, maxPadded),
         flushShares: () => shares?.flush(), setShares(value) { shares = value; } };
 }
-module.exports = { createService, userId, subjectRef, shareRef, ID };
+module.exports = { createService, userId, subjectRef, shareRef, ID, SPENT_GRACE_MS };
