@@ -207,6 +207,14 @@
             drawItems();
         }
     }
+    // A Send nobody can open any more says so, with when its locked bytes are erased (the server's time, not this clock's).
+    function sendState(item) {
+        const count = `${item.downloads}${item.download_limit ? ` of ${item.download_limit}` : ''} downloads`;
+        const erased = item.erases_at ? new Date(item.erases_at).toLocaleString() : '';
+        if (Date.parse(item.expires_at) <= Date.now()) return `Expired · ${count} · Being erased now`;
+        if (item.download_limit && item.downloads >= item.download_limit) return `No downloads left · ${count} · Erased by ${erased}`;
+        return `Expires ${new Date(item.expires_at).toLocaleString()} · ${count}`;
+    }
     function drawItems() {
         const box = $('#items'); if (!box) return;
         box.replaceChildren();
@@ -218,7 +226,7 @@
             const link = make('a', label, 'title');
             link.href = item.kind === 'folder' ? `/drive?folder=${item.id}` : item.kind === 'send' ? `/s/${item.id}` : `/files/${item.id}`;
             description.append(link);
-            const details = item.kind === 'send' ? `Expires ${new Date(item.expires_at).toLocaleString()} · ${item.downloads}${item.download_limit ? ` of ${item.download_limit}` : ''} downloads` : item.envelope_bytes ? `${size(item.envelope_bytes)} encrypted` : 'Shared with you';
+            const details = item.kind === 'send' ? sendState(item) : item.envelope_bytes ? `${size(item.envelope_bytes)} encrypted` : 'Shared with you';
             description.append(make('p', item.disabled ? 'Disabled by staff' : details));
             const actions = make('div', null, 'actions');
             if (page.mode !== 'shared') actions.append(action('Delete', async () => {

@@ -77,7 +77,8 @@ children.
   feeds chunks to `locker.sealStream` and verifies before commit.
 - **Access:** a Send is a link lock (`/s/:id#k=…`, the key never leaves the fragment; 1 hour–30 days and an optional
   attempt limit); a drive item is a people lock with the owner's slot and the current sharing list. Each content
-  request consumes one claim, including disconnected downloads; GET metadata and HEAD do not.
+  request consumes one claim, including disconnected downloads; GET metadata and HEAD do not. The last claim stamps
+  `spent_at`; the sweep erases a used-up Send a day later (time for that transfer to finish) or at expiry if sooner.
 - **Sharing:** seal a new envelope for the owner and all remaining recipients, complete a resumable `reseal` (or an
   inline `POST /files/:id/reseals` for ≤90 MiB), then `PUT /files/:id/share` with `{ members, envelope_ref }` (and the
   Share GET's ETag in `If-Match` where possible). The Media reference, quota and ACL commit together; an unconsumed
