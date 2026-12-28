@@ -150,7 +150,7 @@ Every request revalidates Network's live token family, including content downloa
 Run `node --test test/companion.test.js` for isolation and ciphertext-only checks.
 
 <!-- versions:start -->
-- openvibe-contracts: v0.515.0
+- openvibe-contracts: v0.516.0
 - openvibe-sdk: v0.262.0
 - openvibe-shared: v4.556.0
 <!-- versions:end -->
