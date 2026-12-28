@@ -7,7 +7,22 @@
     const V = window.OVVault, P = window.LockerPasswords || {};
     // Items in Bitwarden's layout (step 3a, 12-13): read both, write v2, move v1 items over at unlock (vault-cipher.js).
     const C = window.OVVaultCipher;
-    const sealItem = async (kind, record) => (C ? JSON.stringify(await C.toCipher(V, kind, record, st.key)) : V.encrypt(JSON.stringify(record), st.key));
+    // lock() wipes the key in place, and a seal is many encryptions with awaits between them: one a lock overtook has its
+    // later fields under a wiped (all-zero) key, which anyone can open. So a seal keeps the key it began with and is never
+    // returned, and so never sent, unless that key is still the vault's when it ends.
+    const LOCKED = 'Your vault locked before this was saved.';
+    // A vault-cipher.js cached from before (an hour at most) writes every website with the default match rule and no
+    // re-prompt, so a website marked Never would be offered: nothing is sealed with it until the page is reloaded. One
+    // from before custom fields (no FIELDS) drops them all, the hardware key marks included: a record that has any is
+    // not sealed with it either.
+    async function sealItem(kind, record) {
+        const key = st.key;
+        if (!key) throw new Error(LOCKED);
+        if (C && (!C.RULES || (!C.FIELDS && Array.isArray(record.fields) && record.fields.length))) throw new Error('Locker was updated. Reload the page and try again.');
+        const data = C ? JSON.stringify(await C.toCipher(V, kind, record, key)) : await V.encrypt(JSON.stringify(record), key);
+        if (st.key !== key) throw new Error(LOCKED);
+        return data;
+    }
     const openItem = async (data) => (C && C.isCipher(data) ? C.fromCipher(V, data, st.key) : JSON.parse(await V.decryptText(data, st.key)));
     // Vault health (plan 320): weak, reused and http-only logins, found in this tab from the opened items (vault-health.js).
     // Optional like the cipher and the paper sheet: a page that did not load it (the previous release's HTML beside this
@@ -119,7 +134,9 @@
         if (!st.vault || st.vault.has_key_pair || !st.key || typeof V.makeKeyPair !== 'function' || ensureKeyPair.busy) return;
         ensureKeyPair.busy = true;
         try {
-            const kp = await V.makeKeyPair(st.key);
+            const key = st.key;
+            const kp = await V.makeKeyPair(key);
+            if (st.key !== key) throw new Error(LOCKED);   // locked while it was made: its private half may be under a wiped key
             const out = await api('/api/v1/vault/keys', { method: 'PUT', json: { public_key: kp.publicKey, encrypted_private_key: kp.encryptedPrivateKey } });
             st.vault = Object.assign({}, st.vault, out.vault);
         } catch { /* the next unlock tries again */ }
@@ -135,7 +152,7 @@
         let moved = 0;
         for (const it of old) {
             try {
-                const data = JSON.stringify(await C.toCipher(V, it.row.type, it.data, st.key));
+                const data = await sealItem(it.row.type, it.data);
                 await api(`/api/v1/vault/items/${it.row.id}`, { method: 'PUT', json: { data, revision: it.row.revision } });
                 moved++;
             } catch { /* changed elsewhere or offline: the next unlock tries again */ }
@@ -262,23 +279,43 @@
         // Import: a Bitwarden JSON export, a CSV from any password manager, or authenticator otpauth:// links.
         const file = el('input', null, null, { type: 'file', accept: '.json,.csv,.txt,application/json,text/csv,text/plain', hidden: true, 'data-ov-native': '' });
         const imp = el('button', 'ovl-btn is-quiet', 'Import', { type: 'button', title: 'A Bitwarden JSON export, a CSV from any password manager, or authenticator otpauth:// links' });
+        // One import at a time: a redraw while it runs (a sync) draws this button again, still busy.
+        if (st.importing) { imp.disabled = true; imp.textContent = 'Importing…'; }
         imp.addEventListener('click', () => file.click());
         file.addEventListener('change', async () => {
             const f = file.files && file.files[0];
             file.value = '';
-            if (!f || !P.parseImport) return;
+            if (!f || !P.parseImport || st.importing) return;
             const done = busy(imp, 'Reading…');
+            st.importing = true;
+            let n = 0, fresh = null;
             try {
-                const parsed = P.parseImport(await f.text(), f.name);
-                let n = 0;
-                for (const r of parsed.records) {
-                    imp.textContent = `Saving ${++n} of ${parsed.records.length}…`;
-                    const record = { v: 1, name: r.name || '', uris: r.site ? [r.site] : [], username: r.username || '', password: r.password || '', totp: r.totp || '', notes: r.notes || '' };
-                    await api('/api/v1/vault/items', { method: 'POST', json: { type: 'login', data: await sealItem('login', record) } });
+                // A passwords.js cached from before (an hour at most) has no newRecords: ask for a reload, never import blind.
+                if (!P.newRecords || !P.vaultRecord || !P.importSaid) throw new Error('Locker was updated. Reload the page and import again.');
+                const parsed = P.parseImport(await f.text(), f.name, { notes: true });
+                // Checked against the vault as it is now (plan 322): what is already in it is not saved again, so a second
+                // try after a failure or a lost reply adds only the rest.
+                await decryptAll(await api('/api/v1/vault/sync'));
+                const existing = st.items.filter((it) => !it.row.deleted_at && !it.data.broken).map((it) => Object.assign({}, it.data, { kind: it.row.type, favorite: !!it.row.favorite }));
+                const plan = P.newRecords(parsed.records, existing);
+                fresh = plan.fresh;
+                for (const r of fresh) {
+                    imp.textContent = `Saving ${n + 1} of ${fresh.length}…`;
+                    if (!st.key) throw new Error('Your vault locked before the import finished.');
+                    const { kind, favorite, record } = P.vaultRecord(r);
+                    await api('/api/v1/vault/items', { method: 'POST', json: { type: kind, favorite, data: await sealItem(kind, record) } });
+                    n++;
                 }
+                st.importing = false;
                 await sync();
-                say(`Imported ${n} from ${parsed.format === 'bitwarden' ? 'Bitwarden' : parsed.format === 'otpauth' ? 'your authenticator' : 'the file'}${parsed.skipped ? `; ${parsed.skipped} skipped` : ''}.`);
-            } catch (err) { done(); say(err.message, true); }
+                say(P.importSaid(parsed, n, plan.already));
+            } catch (err) {
+                st.importing = false;
+                done();
+                say(fresh && n ? `Saved ${n} of ${fresh.length}, then: ${err.message} Import the file again to add the rest.` : err.message, true);
+                if (n && st.key) sync().catch(() => {});
+                else if (st.key && !imp.isConnected) draw();   // redrawn while it ran: the new button is busy no more
+            } finally { st.importing = false; }
         });
         bar.append(search, add, imp, lockBtn, file);
         const chips = el('div', 'vault-chips', null, { role: 'tablist', 'aria-label': 'Show' });
@@ -478,7 +515,9 @@
         form.append(name.wrap);
         let site, user, pass, totp;
         if (ed.type === 'login') {
-            site = field('Website', el('input', 'ovl-input', null, { name: 'site', type: 'url', inputmode: 'url', value: (d.uris || [])[0] || '', placeholder: 'https://example.com', autocomplete: 'off' }));
+            const more = Math.max(0, (d.uris || []).length - 1);
+            site = field('Website', el('input', 'ovl-input', null, { name: 'site', type: 'url', inputmode: 'url', value: (d.uris || [])[0] || '', placeholder: 'https://example.com', autocomplete: 'off' }),
+                more ? `${more === 1 ? 'Its other website stays' : `Its ${more} other websites stay`} as they are.` : undefined);
             user = field('Username or email', el('input', 'ovl-input', null, { name: 'username', value: d.username || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
             pass = field('Password', secretInput({ name: 'password', autocomplete: 'new-password', value: d.password || '' }));
             showToggle(pass.row, pass.input);
@@ -527,13 +566,19 @@
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             msg.textContent = ''; msg.classList.remove('is-bad');
-            const record = { v: 1, name: name.input.value.trim(), notes: notes.value };
+            // What the form does not show is kept as it was: the re-prompt, and every website after the first with its
+            // match rule (Bitwarden's apps and an import give a login several, the form edits the first).
+            const record = { v: 1, name: name.input.value.trim(), notes: notes.value, reprompt: d.reprompt === 1 ? 1 : 0 };
             if (ed.type === 'login') {
                 let uri = site.input.value.trim();
-                if (uri && !/^[a-z][a-z0-9+.-]*:/i.test(uri)) uri = 'https://' + uri;
-                if (uri && !hostOf(uri)) { msg.textContent = 'That website address does not look right.'; msg.classList.add('is-bad'); return; }
-                Object.assign(record, { uris: uri ? [uri] : [], username: user.input.value.trim(), password: pass.input.value, totp: totp.input.value.trim() });
-                if (!record.name && !uri) { msg.textContent = 'Give it a name or a website.'; msg.classList.add('is-bad'); return; }
+                const had = Array.isArray(d.uris) ? d.uris : [], rules = Array.isArray(d.matches) ? d.matches : [];
+                if (uri && uri !== had[0] && !/^[a-z][a-z0-9+.-]*:/i.test(uri)) uri = 'https://' + uri;
+                if (uri && uri !== had[0] && !hostOf(uri)) { msg.textContent = 'That website address does not look right.'; msg.classList.add('is-bad'); return; }
+                const rule = (i) => (rules[i] === undefined ? null : rules[i]);
+                const rest = had.slice(1), restRules = rest.map((x, i) => rule(i + 1));
+                const uris = uri ? [uri, ...rest] : rest, matches = uri ? [had.length ? rule(0) : null, ...restRules] : restRules;
+                Object.assign(record, { uris, matches, username: user.input.value.trim(), password: pass.input.value, totp: totp.input.value.trim() });
+                if (!record.name && !uris.length) { msg.textContent = 'Give it a name or a website.'; msg.classList.add('is-bad'); return; }
             } else if (!record.name && !record.notes.trim()) { msg.textContent = 'Write something first.'; msg.classList.add('is-bad'); return; }
             if (keys) {
                 const marks = keys.marks(), why = HK.check(before, marks);

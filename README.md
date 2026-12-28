@@ -26,13 +26,17 @@ Locker tenant. [Launch handoff](deploy/LAUNCH.md) names the exact configuration,
 - `/drive`: encrypted files, folders, rename and delete. Names appear only after the browser decrypts them.
 - `/passwords`: browser-encrypted logins, password generation, TOTP, local search and CSV import. Each breach check
   asks before sending only the first five SHA-1 hex characters to Have I Been Pwned. Password logins cannot be shared.
+  Import takes a Bitwarden JSON or CSV export (logins with every website and its match rule, so one marked Never stays
+  excluded, re-prompts, secure notes, favourites; cards, identities and SSH keys are counted, not imported), any CSV,
+  or otpauth:// links, and skips what the vault already holds. Editing a login keeps the websites the form does not show.
   A login can carry hardware key marks (on the first key; second key copying or confirmed; a priority), kept as
   encrypted Bitwarden custom fields, and the Second hardware key panel lists what is left to copy, most important
   first, with names only. An entry is never taken off the first key. Edits keep every custom field.
 - `/files/:id`: open, download, rename, the people Share sheet, and Report.
 - `/sends`: create a link-locked file or note, choose 1 hour to 30 days and an optional download-attempt limit.
 - `/s/:id#k=<base64url>`: anonymous opening; the key never leaves the fragment. Each content request consumes a claim,
-  including disconnected downloads. GET metadata and HEAD do not consume one.
+  including disconnected downloads. GET metadata and HEAD do not consume one. A Send whose last allowed download was
+  claimed is erased a day later (or at its expiry, if sooner); an erased Send answers 410.
 - `/recovery`: Shared setup, passphrase or supported device passkey, and a one-time 24-word kit with print/save.
 - `/staff`: Network staff can review reports, disable items and restrict uploads.
 - `/docs`: Locked items on OpenVibe, the SDK example and API links. See [OpenAPI](public/openapi.json) and [llms.txt](public/llms.txt).
@@ -149,7 +153,7 @@ Every request revalidates Network's live token family, including content downloa
 Run `node --test test/companion.test.js` for isolation and ciphertext-only checks.
 
 <!-- versions:start -->
-- openvibe-contracts: v0.506.0
-- openvibe-sdk: v0.249.0
-- openvibe-shared: v4.528.0
+- openvibe-contracts: v0.515.0
+- openvibe-sdk: v0.261.0
+- openvibe-shared: v4.556.0
 <!-- versions:end -->

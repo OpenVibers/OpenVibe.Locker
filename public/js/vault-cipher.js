@@ -6,11 +6,17 @@
    every text field encrypted on its own (v2); the server checks that every text in it is an EncString, so nothing is
    ever stored in the clear. vault-app.js reads both, writes v2 and moves v1 items to v2 at unlock.
 
-     toCipher(V, kind, record, key)   { v: 2, type, name, notes, login?: { username, password, totp, uris: [{ uri, match }] },
+     toCipher(V, kind, record, key)   { v: 2, type, name, notes, reprompt?, login?: { username, password, totp, uris: [{ uri, match }] },
                                         secureNote?: { type: 0 }, fields?: [{ name, value, type, linkedId }] }
                                       (every string an EncString)
-     fromCipher(V, data, key)         the record vault-app draws: { name, notes, username, password, totp, uris, fields }; an item
-                                      with its own key (Bitwarden's apps: cipher.key) is opened with that
+     fromCipher(V, data, key)         the record vault-app draws: { name, notes, username, password, totp, uris, matches,
+                                      reprompt, fields }; an item with its own key (Bitwarden's apps: cipher.key) is opened with that
+     RULES                            true: this copy keeps each website's match rule (record.matches[i], Bitwarden's 0-5,
+                                      null for the default) and the re-prompt (record.reprompt 1) both ways. A website
+                                      marked Never or a re-prompt is a restriction; writing it as the default would offer
+                                      the password where its owner said not to.
+     FIELDS                           true: this copy keeps every custom field (record.fields) both ways, Bitwarden's and
+                                      the hardware key marks; a copy from before drops them all on an edit.
      isCipher(data)                   a v2 item (JSON) rather than a v1 EncString
 */
 (function (root, factory) {
@@ -22,6 +28,9 @@
     // Bitwarden's CipherType numbers.
     var TYPE = { login: 1, note: 2, card: 3, identity: 4, ssh_key: 5 };
     var KIND = { 1: 'login', 2: 'note', 3: 'card', 4: 'identity', 5: 'ssh_key' };
+
+    // Bitwarden's UriMatchStrategy: 0 domain, 1 host, 2 starts with, 3 exact, 4 regular expression, 5 never; null the default.
+    function matchOf(m) { return typeof m === 'number' && m % 1 === 0 && m >= 0 && m <= 5 ? m : null; }
 
     function isCipher(data) { return typeof data === 'string' && data.charAt(0) === '{'; }
 
@@ -40,10 +49,12 @@
             name: await V.encrypt(String(r.name || ''), key),
             notes: await encOrNull(V, r.notes, key),
         };
+        if (r.reprompt === 1) out.reprompt = 1;
         if (kind === 'login') {
             var uris = [];
             var list = Array.isArray(r.uris) ? r.uris : [];
-            for (var i = 0; i < list.length; i++) if (list[i]) uris.push({ uri: await V.encrypt(String(list[i]), key), match: null });
+            var matches = Array.isArray(r.matches) ? r.matches : [];
+            for (var i = 0; i < list.length; i++) if (list[i]) uris.push({ uri: await V.encrypt(String(list[i]), key), match: matchOf(matches[i]) });
             out.login = {
                 username: await encOrNull(V, r.username, key),
                 password: await encOrNull(V, r.password, key),
@@ -74,14 +85,14 @@
         // but read "An item this device could not open" here). Open the item's key first; without one, the vault key.
         // An edit made here writes the fields under the vault key again and no item key, which those apps read too.
         if (c.key) key = await V.decrypt(c.key, key);
-        var r = { v: 2, kind: KIND[c.type] || 'note', name: await decOrEmpty(V, c.name, key), notes: await decOrEmpty(V, c.notes, key) };
+        var r = { v: 2, kind: KIND[c.type] || 'note', name: await decOrEmpty(V, c.name, key), notes: await decOrEmpty(V, c.notes, key), reprompt: c.reprompt === 1 ? 1 : 0 };
         if (c.login) {
             r.username = await decOrEmpty(V, c.login.username, key);
             r.password = await decOrEmpty(V, c.login.password, key);
             r.totp = await decOrEmpty(V, c.login.totp, key);
-            r.uris = [];
+            r.uris = []; r.matches = [];
             var list = Array.isArray(c.login.uris) ? c.login.uris : [];
-            for (var i = 0; i < list.length; i++) if (list[i] && list[i].uri) r.uris.push(await V.decryptText(list[i].uri, key));
+            for (var i = 0; i < list.length; i++) if (list[i] && list[i].uri) { r.uris.push(await V.decryptText(list[i].uri, key)); r.matches.push(matchOf(list[i].match)); }
         }
         if (Array.isArray(c.fields)) {
             r.fields = [];
@@ -94,5 +105,5 @@
         return r;
     }
 
-    return { TYPE: TYPE, KIND: KIND, isCipher: isCipher, toCipher: toCipher, fromCipher: fromCipher };
+    return { TYPE: TYPE, KIND: KIND, RULES: true, FIELDS: true, isCipher: isCipher, toCipher: toCipher, fromCipher: fromCipher };
 });
