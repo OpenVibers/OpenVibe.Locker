@@ -252,6 +252,7 @@ test('the vault page approves this preview with the vault password, keeps focus,
     assert.match(app, /st\.editing = null;\n\s+dropSheet\(\);\n\s+draw\(\);/, 'locking withdraws the sheet');
     assert.match(app, /add\.addEventListener\('click', \(\) => \{ dropSheet\(\);/, 'so does Add');
     assert.match(app, /act\('Edit', \(\) => \{ dropSheet\(\);/, 'and Edit');
+    assert.match(app, /'aria-label': `Edit \$\{x\.title\}` \}\);\n\s+b\.addEventListener\('click', \(\) => \{ if \(!it\) return; dropSheet\(\); edit\(it\); \}\);/, 'and Edit in the second hardware key list');
     const css = read('public/css/locker.css');
     assert.match(css, /@media print\{.*body:has\(\.paper-print\)>:not\(\.paper-print\)\{display:none!important\}.*\.vault-sheet-preview\{display:none!important\}\}/);
     assert.match(css, /\.paper-print\{display:none\}/);

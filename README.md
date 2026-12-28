@@ -29,6 +29,10 @@ Locker tenant. [Launch handoff](deploy/LAUNCH.md) names the exact configuration,
   Import takes a Bitwarden JSON or CSV export (logins with every website and its match rule, so one marked Never stays
   excluded, re-prompts, secure notes, favourites; cards, identities and SSH keys are counted, not imported), any CSV,
   or otpauth:// links, and skips what the vault already holds. Editing a login keeps the websites the form does not show.
+  A login can carry hardware key marks (on the first key; second key copying or confirmed; a priority), kept as
+  encrypted Bitwarden custom fields, and the Second hardware key panel lists what is left to copy, most important
+  first, with names only. An entry is never taken off the first key. Edits keep every custom field; a login this
+  device opens only in part (a custom field that does not open) shows what it can and is not saved over.
 - `/files/:id`: open, download, rename, the people Share sheet, and Report.
 - `/sends`: create a link-locked file or note, choose 1 hour to 30 days and an optional download-attempt limit.
 - `/s/:id#k=<base64url>`: anonymous opening; the key never leaves the fragment. Each content request consumes a claim,

@@ -12,11 +12,16 @@
     // returned, and so never sent, unless that key is still the vault's when it ends.
     const LOCKED = 'Your vault locked before this was saved.';
     // A vault-cipher.js cached from before (an hour at most) writes every website with the default match rule and no
-    // re-prompt, so a website marked Never would be offered: nothing is sealed with it until the page is reloaded.
+    // re-prompt, so a website marked Never would be offered: nothing is sealed with it until the page is reloaded. One
+    // from before custom fields (no FIELDS) never read them, so a login it opened looks as if it had none and an edit
+    // would write it back with none, the hardware key marks included: nothing is sealed with that one either. Nor is a
+    // record this device opened only in part (UNREAD): saved, it would replace what it could not read.
+    const UNREAD = 'Part of this item could not be opened on this device, so Locker will not save over it. Open it where it was made, or reload the page.';
     async function sealItem(kind, record) {
         const key = st.key;
         if (!key) throw new Error(LOCKED);
-        if (C && !C.RULES) throw new Error('Locker was updated. Reload the page and try again.');
+        if (C && (!C.RULES || !C.FIELDS)) throw new Error('Locker was updated. Reload the page and try again.');
+        if (record && (record.broken || record.partial)) throw new Error(UNREAD);
         const data = C ? JSON.stringify(await C.toCipher(V, kind, record, key)) : await V.encrypt(JSON.stringify(record), key);
         if (st.key !== key) throw new Error(LOCKED);
         return data;
@@ -28,7 +33,8 @@
     const H = window.OVVaultHealth || null;
     const mount = document.getElementById('vault');
     if (!mount || !V || !window.crypto || !crypto.subtle) return;
-    const L = window.OVLocker, S = window.OVPaperSheet, R = window.OVRegister;
+    // The hardware key marks (plan 321, hardware-keys.js). Optional too: without it the editor passes the fields through.
+    const L = window.OVLocker, S = window.OVPaperSheet, R = window.OVRegister, HK = window.OVHardwareKeys || null;
     const st = { vault: null, key: null, items: [], folders: [], filter: 'all', search: '', editing: null, sheet: null, sheetView: null, registerOpen: false, salt: '', old: [], lockTimer: 0, health: null };
     // One gate for the page: an approval holds only for the preview on screen, and closing, editing or locking withdraws it.
     const sheetGate = S ? S.gate() : null;
@@ -331,6 +337,7 @@
         if (st.editing) { if (st.sheet) dropSheet(); drawEditor(editor); }
         else if (st.sheet) drawSheet(editor);
         drawList(list);
+        drawCoverage();
         drawOld();
         drawRegister();
         drawBitwarden();
@@ -433,12 +440,46 @@
                     if (v) { v.panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); v.pw.focus({ preventScroll: true }); }
                 }).setAttribute('data-sheet', String(it.row.id));
             }
-            act('Edit', () => { dropSheet(); st.editing = { id: it.row.id, revision: it.row.revision, type, data: Object.assign({}, d) }; draw(); const ed = mount.querySelector('.vault-editor'); if (ed) ed.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+            act('Edit', () => { dropSheet(); edit(it); });
         }
         r.append(mark, body);
         if (quick) r.append(quick);
         if (acts.children.length) r.append(acts);
         return r;
+    }
+
+    // Opens the editor on one item. Each caller withdraws the paper sheet first (dropSheet), as Add and Lock do.
+    function edit(it) {
+        st.editing = { id: it.row.id, revision: it.row.revision, type: it.row.type, data: Object.assign({}, it.data) }; draw();
+        const ed = mount.querySelector('.vault-editor'); if (ed) ed.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
+    // ── the second hardware key (plan 321): what is on the first key, and what is left to copy, most important first ──
+    // Only names and marks: never a code, secret or password. Shown once a login is marked on the first key.
+    function drawCoverage() {
+        if (!HK) return;
+        const c = HK.coverage(st.items);
+        if (!c.onFirst) return;
+        const box = el('section', 'panel vault-keys', null, { 'aria-label': 'Second hardware key' });
+        box.append(el('h2', null, 'Second hardware key'),
+            el('p', null, `${c.confirmed} of ${c.onFirst} on the first key are confirmed on the second. ${c.pending} copying, ${c.notStarted} not started.`));
+        if (c.unreadable) box.append(el('p', 'warning', `${c.unreadable} login${c.unreadable === 1 ? '' : 's'} could not be opened in full on this device, so ${c.unreadable === 1 ? 'it is' : 'they are'} not counted.`));
+        if (c.left.length) {
+            const list = el('ol', 'vault-keys-left');
+            for (const x of c.left) {
+                const li = el('li');
+                const words = el('span', null, x.title);
+                words.append(el('small', null, ` ${HK.label(x.priority)} · ${x.second === 'pending' ? 'Copying' : 'Not started'}`));
+                const it = st.items.find((i) => i.row.id === x.id);
+                const b = el('button', null, 'Edit', { type: 'button', 'aria-label': `Edit ${x.title}` });
+                b.addEventListener('click', () => { if (!it) return; dropSheet(); edit(it); });
+                li.append(words, b);
+                list.append(li);
+            }
+            box.append(list);
+        } else box.append(el('p', null, 'Every one is confirmed on the second key.'));
+        box.append(el('p', 'vault-keys-rule', 'The first key keeps every entry, before and after the copy. Mark one confirmed only once a code from the second key worked.'));
+        mount.append(box);
     }
 
     /** The current code and the seconds it has left, or null for a secret that is not valid. */
@@ -473,6 +514,9 @@
             form.append(kinds);
         }
         const d = ed.data;
+        // Opened only in part (or not at all: the placeholder name): shown, and can go to the trash, never saved over.
+        const unread = !!(d.broken || d.partial);
+        if (unread) form.append(el('p', 'warning', UNREAD));
         const name = field('Name', el('input', 'ovl-input', null, { name: 'name', value: d.name || '', autocomplete: 'off', placeholder: ed.type === 'note' ? 'Wi-Fi at home' : 'Example' }));
         form.append(name.wrap);
         let site, user, pass, totp;
@@ -489,6 +533,22 @@
             totp = field('Two-factor secret', el('input', 'ovl-input', null, { name: 'totp', value: d.totp || '', autocomplete: 'off', spellcheck: 'false', placeholder: 'Optional: a secret or an otpauth:// link' }), 'Locker shows the six-digit codes, so it can be your authenticator.');
             form.append(site.wrap, user.wrap, pass.wrap, totp.wrap);
         }
+        // The hardware key marks (hardware-keys.js); they are Bitwarden custom fields, encrypted with the rest.
+        const before = HK ? HK.read(d) : null;
+        let keys = null;
+        if (HK && ed.type === 'login') {
+            keys = el('details', 'vault-keys-edit');
+            if (before.first) keys.open = true;
+            keys.append(el('summary', null, 'Hardware keys'));
+            const first = el('input', null, null, { type: 'checkbox', name: 'key1', checked: before.first });
+            const firstLabel = el('label', 'vault-check'); firstLabel.append(first, el('span', null, 'On the first key'));
+            const pick = (name, options, value) => { const s = el('select', 'ovl-input', null, { name }); for (const [v, t] of options) s.append(new Option(t, v, false, v === value)); return s; };
+            const second = field('Second key', pick('key2', [['', 'Not started'], ['pending', 'Copying'], ['confirmed', 'Confirmed: a code from it worked']], before.second));
+            const priority = field('Priority', pick('keyPriority', [['', 'No priority']].concat(HK.PRIORITIES), before.priority));
+            keys.append(firstLabel, second.wrap, priority.wrap);
+            keys.marks = () => ({ first: first.checked, second: second.input.value, priority: priority.input.value });
+            form.append(keys);
+        }
         const notes = el('textarea', 'ovl-input', null, { name: 'notes', rows: ed.type === 'note' ? '6' : '3' });
         notes.value = d.notes || '';
         form.append(field(ed.type === 'note' ? 'Note' : 'Notes', notes).wrap);
@@ -501,6 +561,8 @@
         if (ed.id) {
             const trash = el('button', 'vault-trash', 'Move to trash', { type: 'button' });
             trash.addEventListener('click', async () => {
+                // An entry on the first key stays in the list of what that key holds: ask once more before it goes.
+                if (before && before.first && trash.dataset.sure !== '1') { trash.dataset.sure = '1'; trash.textContent = 'It is on the first key. Trash it anyway?'; setTimeout(() => { trash.dataset.sure = ''; trash.textContent = 'Move to trash'; }, 4000); return; }
                 const done = busy(trash, 'Moving…');
                 try { await api(`/api/v1/vault/items/${ed.id}`, { method: 'DELETE' }); st.editing = null; await sync(); say('In the trash for 30 days.'); } catch (e) { done(); say(e.message, true); }
             });
@@ -510,6 +572,7 @@
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             msg.textContent = ''; msg.classList.remove('is-bad');
+            if (unread) { msg.textContent = UNREAD; msg.classList.add('is-bad'); return; }
             // What the form does not show is kept as it was: the re-prompt, and every website after the first with its
             // match rule (Bitwarden's apps and an import give a login several, the form edits the first).
             const record = { v: 1, name: name.input.value.trim(), notes: notes.value, reprompt: d.reprompt === 1 ? 1 : 0 };
@@ -524,6 +587,11 @@
                 Object.assign(record, { uris, matches, username: user.input.value.trim(), password: pass.input.value, totp: totp.input.value.trim() });
                 if (!record.name && !uris.length) { msg.textContent = 'Give it a name or a website.'; msg.classList.add('is-bad'); return; }
             } else if (!record.name && !record.notes.trim()) { msg.textContent = 'Write something first.'; msg.classList.add('is-bad'); return; }
+            if (keys) {
+                const marks = keys.marks(), why = HK.check(before, marks, d);
+                if (why) { msg.textContent = why; msg.classList.add('is-bad'); keys.open = true; return; }
+                record.fields = HK.write(d, marks);
+            } else if (Array.isArray(d.fields)) record.fields = d.fields;
             const done = busy(save, 'Saving…');
             try {
                 const data = await sealItem(ed.type, record);

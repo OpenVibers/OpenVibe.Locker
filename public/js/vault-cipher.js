@@ -7,13 +7,17 @@
    ever stored in the clear. vault-app.js reads both, writes v2 and moves v1 items to v2 at unlock.
 
      toCipher(V, kind, record, key)   { v: 2, type, name, notes, reprompt?, login?: { username, password, totp, uris: [{ uri, match }] },
-                                        secureNote?: { type: 0 } }   (every string an EncString)
+                                        secureNote?: { type: 0 }, fields?: [{ name, value, type, linkedId }] }
+                                      (every string an EncString)
      fromCipher(V, data, key)         the record vault-app draws: { name, notes, username, password, totp, uris, matches,
-                                      reprompt }; an item with its own key (Bitwarden's apps: cipher.key) is opened with that
+                                      reprompt, fields }; an item with its own key (Bitwarden's apps: cipher.key) is opened with that.
+                                      Custom fields that do not open leave them out and set partial: true (never to be saved)
      RULES                            true: this copy keeps each website's match rule (record.matches[i], Bitwarden's 0-5,
                                       null for the default) and the re-prompt (record.reprompt 1) both ways. A website
                                       marked Never or a re-prompt is a restriction; writing it as the default would offer
                                       the password where its owner said not to.
+     FIELDS                           true: this copy keeps every custom field (record.fields) both ways, Bitwarden's and
+                                      the hardware key marks; a copy from before drops them all on an edit.
      isCipher(data)                   a v2 item (JSON) rather than a v1 EncString
 */
 (function (root, factory) {
@@ -61,6 +65,16 @@
         } else if (kind === 'note') {
             out.secureNote = { type: 0 };
         }
+        // Custom fields (Bitwarden's, and the hardware key marks in hardware-keys.js) go back as they came: an edit here
+        // used to drop every one of them (12-23).
+        if (Array.isArray(r.fields) && r.fields.length) {
+            out.fields = [];
+            for (var j = 0; j < r.fields.length; j++) {
+                var f = r.fields[j] || {};
+                out.fields.push({ name: await encOrNull(V, f.name, key), value: await encOrNull(V, f.value, key),
+                    type: Number.isInteger(f.type) ? f.type : 0, linkedId: Number.isInteger(f.linkedId) ? f.linkedId : null });
+            }
+        }
         return out;
     }
 
@@ -81,8 +95,21 @@
             var list = Array.isArray(c.login.uris) ? c.login.uris : [];
             for (var i = 0; i < list.length; i++) if (list[i] && list[i].uri) { r.uris.push(await V.decryptText(list[i].uri, key)); r.matches.push(matchOf(list[i].match)); }
         }
+        // Custom fields this device cannot open do not hide a login that opens (before 12-23 they were not read at all):
+        // the record comes back without them, marked partial, and vault-app.js never seals a partial record over the item.
+        if (Array.isArray(c.fields)) {
+            var fields = [];
+            try {
+                for (var j = 0; j < c.fields.length; j++) {
+                    var f = c.fields[j] || {};
+                    fields.push({ name: await decOrEmpty(V, f.name, key), value: await decOrEmpty(V, f.value, key),
+                        type: Number.isInteger(f.type) ? f.type : 0, linkedId: Number.isInteger(f.linkedId) ? f.linkedId : null });
+                }
+                r.fields = fields;
+            } catch (e) { r.partial = true; }
+        }
         return r;
     }
 
-    return { TYPE: TYPE, KIND: KIND, RULES: true, isCipher: isCipher, toCipher: toCipher, fromCipher: fromCipher };
+    return { TYPE: TYPE, KIND: KIND, RULES: true, FIELDS: true, isCipher: isCipher, toCipher: toCipher, fromCipher: fromCipher };
 });
