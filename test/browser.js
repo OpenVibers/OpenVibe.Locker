@@ -142,6 +142,71 @@ const { boot, SUBJECT, OTHER, locker } = require('./helpers');
         await page.locator('#vault button[type=submit]').click();
         await page.waitForFunction(() => document.querySelectorAll('.vault-row').length === 2, null, { timeout: 60000 });
         console.log('Browser password vault passed: made, an older login moved in, a login with a code saved, locked and unlocked, only ciphertext stored.');
+        // The private paper sheet (plan 394), in a real browser at 390 and 1280, light and dark: the owner sees the preview;
+        // the browser's own Print on it, or a wrong vault password, puts no secret on paper; an approval prints once, and
+        // the page that prints is the sheet alone, black on white. window.print is held so the test can look at the page.
+        const vaultPassword = 'purple tractor seven lanterns', twoFactor = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+        const secretOnPaper = (text) => { const flat = text.replace(/\s/g, ''); return flat.includes('browser-only-password') || flat.includes(twoFactor); };
+        const sheetRuns = process.env.LOCKER_SKIP_SHOTS ? [[1280, 'dark']] : [[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']];
+        for (const [width, scheme] of sheetRuns) {
+            const run = await pageFor(width, scheme, true), p = run.page, at = `sheet ${width} ${scheme}`;
+            await p.goto(`${t.base}/passwords`, { waitUntil: 'networkidle' });
+            await p.evaluate(() => { window.__prints = 0; window.print = () => { window.__prints += 1; }; });
+            await p.locator('#vault input[name=vault-password]').fill(vaultPassword);
+            await p.locator('#vault button[type=submit]').click();
+            await p.waitForFunction(() => document.querySelectorAll('.vault-row').length === 2, null, { timeout: 60000 });
+            await p.locator('.vault-row', { hasText: 'alice@example.test' }).locator('button[data-sheet]').click();
+            const sheet = p.locator('.vault-sheet'); await sheet.waitFor({ timeout: 10000 });
+            assert.equal(secretOnPaper(await sheet.locator('.paper-sheet').innerText()), true, `${at}: the preview shows its owner the secrets`);
+            assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width, `${at}: overflow`);
+            const small = await sheet.locator('button,input').evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.outerHTML.slice(0, 90)));
+            assert.deepEqual(small, [], `${at}: sheet controls are at least 44px`);
+            if (!process.env.LOCKER_SKIP_SHOTS) await p.screenshot({ animations: 'disabled', timeout: 60000, path: path.join(out, `passwords-sheet-${width}-${scheme}.png`), fullPage: true });
+            const printing = async () => { await p.emulateMedia({ media: 'print' }); const text = await p.evaluate(() => document.body.innerText); await p.emulateMedia({ media: 'screen' }); return text; };
+            assert.equal(secretOnPaper(await printing()), false, `${at}: the browser's own Print on the preview prints no secret`);
+            await sheet.locator('input[name=vault-password]').fill('not the vault password');
+            await sheet.locator('button[type=submit]').click();
+            await sheet.locator('.ovl-msg.is-bad').waitFor({ timeout: 60000 });
+            assert.equal(await p.evaluate(() => window.__prints), 0, `${at}: a wrong password prints nothing`);
+            assert.equal(await p.locator('.paper-print').count(), 0, `${at}: a wrong password leaves no copy to print`);
+            await sheet.locator('input[name=vault-password]').fill(vaultPassword);
+            await sheet.locator('button[type=submit]').click();
+            await p.waitForFunction(() => window.__prints === 1, null, { timeout: 60000 });
+            await p.emulateMedia({ media: 'print' });
+            const paper = await p.evaluate(() => {
+                const copy = document.querySelector('.paper-print');
+                const others = [...document.querySelectorAll('body *')].filter((e) => !copy.contains(e) && !e.contains(copy)).filter((e) => {
+                    const r = e.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+                }).map((e) => `${e.tagName.toLowerCase()}.${e.className}`.slice(0, 80));
+                const code = copy.querySelector('.paper-sheet-code');
+                return { others, body: document.body.innerText.trim(), copy: copy.innerText.trim(), ink: getComputedStyle(code).color, ground: getComputedStyle(document.documentElement).backgroundColor };
+            });
+            assert.deepEqual(paper.others, [], `${at}: nothing but the approved sheet is on the printed page`);
+            assert.equal(paper.body, paper.copy, `${at}: the printed text is the sheet's text`);
+            assert.equal(secretOnPaper(paper.copy), true, `${at}: the approved sheet carries the secrets`);
+            assert.equal(paper.ink, 'rgb(0, 0, 0)', `${at}: the sheet prints black`);
+            assert.equal(paper.ground, 'rgb(255, 255, 255)', `${at}: on white, whatever the theme`);
+            if (!process.env.LOCKER_SKIP_SHOTS) await p.screenshot({ animations: 'disabled', timeout: 60000, path: path.join(out, `passwords-sheet-print-${width}-${scheme}.png`), fullPage: true });
+            await p.emulateMedia({ media: 'screen' });
+            await p.evaluate(() => dispatchEvent(new Event('afterprint')));
+            assert.equal(await p.locator('.paper-print').count(), 0, `${at}: the printed copy is gone after printing`);
+            assert.equal(secretOnPaper(await printing()), false, `${at}: after printing, Print again puts no secret on paper`);
+            // The approval is spent: the password is not left in the field, so Approve again starts no check at all (a check
+            // under way disables the button at once; a print after it would only come once the key is derived, too late to see).
+            assert.equal(await sheet.locator('input[name=vault-password]').inputValue(), '', `${at}: the vault password is not kept after an approval`);
+            await sheet.locator('button[type=submit]').click();
+            assert.equal(await sheet.locator('button[type=submit]').isEnabled(), true, `${at}: another copy needs the vault password again`);
+            assert.equal(await p.evaluate(() => window.__prints), 1, `${at}: another copy needs the vault password again`);
+            await sheet.locator('input[name=vault-password]').fill(vaultPassword);
+            await sheet.locator('button[type=submit]').click();
+            await p.waitForFunction(() => window.__prints >= 2, null, { timeout: 60000 });
+            await sheet.locator('button[type=submit]:enabled').waitFor({ timeout: 60000 });
+            assert.equal(await p.evaluate(() => window.__prints), 2, `${at}: a second approval prints exactly one more copy`);
+            assert.equal(await p.locator('.paper-print').count(), 1, `${at}: one copy waits for the printer, never two`);
+            await run.context.close();
+        }
+        console.log(`Browser private paper sheet passed: previewed, refused on a wrong password, each approval printed once, alone (${sheetRuns.length} widths/themes).`);
         await page.goto(`${t.base}/sends`, { waitUntil: 'networkidle' });
         await page.locator('#send-form textarea').fill('A browser round trip that stays private.');
         await page.locator('#send-form button.primary').click();
@@ -156,6 +221,6 @@ const { boot, SUBJECT, OTHER, locker } = require('./helpers');
         assert.equal(traffic.some((request) => request.includes(linkKey)), false, 'no request URL, body or referrer to any origin contains the link key');
         await anonymous.context.close(); await context.close();
         assert.deepEqual(errors, [], 'no browser exceptions or CSP refusals');
-        console.log(`Browser: ${process.env.LOCKER_SKIP_SHOTS ? 'existing' : '24 local'} screenshots, no overflow/CSP errors; real worker upload, download, rename, sharing, password login and anonymous Send round trips.`);
+        console.log(`Browser: ${process.env.LOCKER_SKIP_SHOTS ? 'existing' : '32 local'} screenshots, no overflow/CSP errors; real worker upload, download, rename, sharing, password login, private paper sheet and anonymous Send round trips.`);
     } finally { await browser.close(); await t.close(); }
 })().catch((e) => { console.error(e); process.exitCode = 1; });
