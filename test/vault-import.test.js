@@ -445,3 +445,27 @@ test('the page: a login opened only in part, or not at all, is shown and never s
     const after = await page.stored();
     assert.deepEqual(after.map((it) => [it.id, it.data, it.revision]), before.map((it) => [it.id, it.data, it.revision]), 'neither item written');
 });
+
+// Review of f852dbf9, point 2: choosing "Not started" on a login with two "Hardware key 2" fields ("pending", then a
+// hidden "confirmed") saved it as confirmed. The editor now says why and writes nothing.
+test('the page: clearing a mark that another field of the same name would replace saves nothing', async (t) => {
+    const login = Object.assign({}, FIELDS_LOGIN, { fields: [...FIELDS_LOGIN.fields,
+        { name: 'Hardware key 2', value: 'pending', type: 0, linkedId: null },
+        { name: 'Hardware key 2', value: 'confirmed', type: 1, linkedId: null }] });
+    const page = await vaultPage(t, { items: [{ type: 'login', data: async (uk) => JSON.stringify(await C.toCipher(V, 'login', login, uk)) }] });
+    await page.unlock();
+    noScroll(t, page);
+    const was = (await page.stored())[0];
+    [...rowOf(page, 'Registrar').querySelectorAll('button')].find((b) => b.textContent === 'Edit').click();
+    await until('the editor', () => page.mount.querySelector('.vault-form select[name="key2"]'));
+    const form = page.mount.querySelector('.vault-form');
+    // The user picks "Not started".
+    Object.defineProperty(form.querySelector('select[name="key2"]'), 'value', { configurable: true, value: '' });
+    form.dispatchEvent(new page.Event('submit', { cancelable: true }));
+    await until('the save to stop', () => /more than one "Hardware key 2" field/.test(form.querySelector('.ovl-msg').textContent));
+    await page.settle();
+    const now = (await page.stored())[0];
+    assert.deepEqual([now.data, now.revision], [was.data, was.revision], 'nothing written');
+    const back = await C.fromCipher(V, now.data, page.uk);
+    assert.deepEqual(back.fields, login.fields, 'both fields kept, the hidden one included');
+});

@@ -588,7 +588,7 @@
                 if (!record.name && !uris.length) { msg.textContent = 'Give it a name or a website.'; msg.classList.add('is-bad'); return; }
             } else if (!record.name && !record.notes.trim()) { msg.textContent = 'Write something first.'; msg.classList.add('is-bad'); return; }
             if (keys) {
-                const marks = keys.marks(), why = HK.check(before, marks);
+                const marks = keys.marks(), why = HK.check(before, marks, d);
                 if (why) { msg.textContent = why; msg.classList.add('is-bad'); keys.open = true; return; }
                 record.fields = HK.write(d, marks);
             } else if (Array.isArray(d.fields)) record.fields = d.fields;

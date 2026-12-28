@@ -140,3 +140,29 @@ test('a custom field that does not open leaves the login readable, marked partia
     const cov = H.coverage([{ row: { id: 'p', type: 'login', deleted_at: null }, data: back }]);
     assert.deepEqual([cov.onFirst, cov.unreadable], [0, 1], 'its marks are unknown, and counted as such');
 });
+
+// Review of f852dbf9, point 2: with two "Hardware key 2" fields, "pending" then a hidden "confirmed", clearing the mark
+// removed "pending" and promoted "confirmed" (the login left the list of what is left), and clearing it again deleted the
+// app's hidden field. A clear that would not read back as chosen is refused before anything is written.
+test('a clear that would promote another field of the same name is refused; a change in place is not', () => {
+    const record = { fields: [
+        { name: H.FIRST, value: 'on', type: 0, linkedId: null },
+        { name: H.SECOND, value: 'pending', type: 0, linkedId: null },
+        { name: H.SECOND, value: 'confirmed', type: 1, linkedId: null },
+        { name: H.PRIORITY, value: 'identity', type: 0, linkedId: null },
+        { name: H.PRIORITY, value: 'money', type: 1, linkedId: null }] };
+    const before = H.read(record);
+    assert.deepEqual(before, { first: true, second: 'pending', priority: 'identity' });
+    // Without the record the old two rules alone pass it, which is how the hidden "confirmed" got promoted.
+    assert.equal(H.check(before, { first: true, second: '', priority: 'identity' }), null);
+    assert.equal(H.read({ fields: H.write(record, { first: true, second: '', priority: 'identity' }) }).second, 'confirmed', 'what writing it would have saved');
+    assert.match(H.check(before, { first: true, second: '', priority: 'identity' }, record), /more than one "Hardware key 2" field/);
+    assert.match(H.check(before, { first: true, second: 'pending', priority: '' }, record), /more than one "Key priority" field/);
+    // Changing a mark rewrites the tracked field in place, so it reads back as chosen and is allowed.
+    assert.equal(H.check(before, { first: true, second: 'confirmed', priority: 'money' }, record), null);
+    assert.equal(H.check(before, before, record), null, 'leaving the marks alone is allowed');
+    // One field of the name, or a second the editor does not read ("true"), clears as before.
+    const single = { fields: [record.fields[0], record.fields[1], { name: H.SECOND, value: 'true', type: 2, linkedId: null }] };
+    assert.equal(H.check(H.read(single), { first: true, second: '', priority: '' }, single), null);
+    assert.equal(H.check(null, { first: true, second: 'pending', priority: 'code' }, {}), null, 'a new login');
+});

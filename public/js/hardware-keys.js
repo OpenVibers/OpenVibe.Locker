@@ -13,7 +13,8 @@
 
      OVHardwareKeys.read(record)              { first, second, priority }
      OVHardwareKeys.write(record, marks)      the record's fields with the marks set, every other field kept
-     OVHardwareKeys.check(before, after)      null, or the words that say why not
+     OVHardwareKeys.check(before, after, record)   null, or the words that say why not (with the record: also when
+                                              writing the marks would not read back as chosen, see below)
      OVHardwareKeys.coverage(items)           { onFirst, confirmed, pending, notStarted, unreadable, left: [{ id, title, priority, second }] }
 */
 (function (root, factory) {
@@ -45,14 +46,17 @@
         var list = listOf(record);
         return { first: valueOf(list, FIRST) === 'on', second: valueOf(list, SECOND), priority: valueOf(list, PRIORITY) };
     }
-    // Only a mark that changed is written again, and only its tracked field: changed in place (its type and position
-    // kept), removed when the mark is cleared, or added at the end when there was none.
-    function write(record, marks) {
-        var list = listOf(record), was = read(record), m = marks || {};
-        var want = {};
+    function wanted(marks) {
+        var m = marks || {}, want = {};
         want[FIRST] = m.first ? 'on' : '';
         want[SECOND] = m.second === 'pending' || m.second === 'confirmed' ? m.second : '';
         want[PRIORITY] = Object.prototype.hasOwnProperty.call(RANK, m.priority) ? m.priority : '';
+        return want;
+    }
+    // Only a mark that changed is written again, and only its tracked field: changed in place (its type and position
+    // kept), removed when the mark is cleared, or added at the end when there was none.
+    function write(record, marks) {
+        var list = listOf(record), was = read(record), want = wanted(marks);
         var had = {};
         had[FIRST] = was.first ? 'on' : ''; had[SECOND] = was.second; had[PRIORITY] = was.priority;
         var out = list.slice(), drop = {}, added = [];
@@ -65,9 +69,25 @@
         });
         return out.filter(function (f, i) { return !drop[i]; }).concat(added);
     }
-    function check(before, after) {
+    // A clear is ambiguous when a second field of the mark's name also holds a value Locker reads ("pending", then a
+    // hidden "confirmed"): removing the tracked one would promote the other, so the saved login would say what nobody
+    // chose (the second key confirmed, the login off the list of what is left) and the next clear would delete the
+    // app's field. Locker does not guess which one is meant: it refuses, and the user removes the spare in Bitwarden.
+    function ambiguous(record, marks) {
+        var want = wanted(marks), got = read({ fields: write(record, marks) });
+        var back = {};
+        back[FIRST] = got.first ? 'on' : ''; back[SECOND] = got.second; back[PRIORITY] = got.priority;
+        var names = [FIRST, SECOND, PRIORITY];
+        for (var i = 0; i < names.length; i++) {
+            var n = names[i];
+            if (back[n] !== want[n]) return 'This login has more than one "' + n + '" field, so Locker cannot change it without another taking its place. Remove the one you do not need in a Bitwarden app, then change it here.';
+        }
+        return null;
+    }
+    function check(before, after, record) {
         if (before && before.first && !(after && after.first)) return 'Keep it on the first key. Locker never takes an entry off it: the first key stays your way back in.';
         if (after && after.second && !after.first) return 'Mark it on the first key too. The first key keeps working while the second is copied.';
+        if (record !== undefined) return ambiguous(record, after);
         return null;
     }
     function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
