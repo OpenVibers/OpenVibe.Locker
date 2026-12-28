@@ -70,3 +70,17 @@ test('the server keeps a cipher only when every text is encrypted and its type i
         assert.deepEqual(opened.filter(Boolean).map((r) => r.name).sort(), ['Example', 'Old']);
     } finally { await ctx.close(); }
 });
+
+test('each website\'s match rule and the re-prompt go into the cipher and come back (a Never rule is a restriction)', async () => {
+    const uk = V.makeUserKey();
+    const login = { name: 'Ruled', uris: ['https://one.example', 'https://admin.one.example', 'https://one.example/exact'], matches: [null, 5, 3], username: 'ada', password: 'pw', reprompt: 1 };
+    const c = await C.toCipher(V, 'login', login, uk);
+    assert.deepEqual([c.login.uris.map((u) => u.match), c.reprompt], [[null, 5, 3], 1]);
+    const back = await C.fromCipher(V, JSON.stringify(c), uk);
+    assert.deepEqual([back.uris, back.matches, back.reprompt], [login.uris, [null, 5, 3], 1]);
+    // An item from before (no rules, no re-prompt) reads as the default, and a rule out of Bitwarden's range is not kept.
+    const plain = await C.toCipher(V, 'login', { name: 'Old', uris: ['https://old.example'], matches: [9] }, uk);
+    assert.deepEqual([plain.login.uris[0].match, plain.reprompt], [null, undefined]);
+    assert.deepEqual([(await C.fromCipher(V, plain, uk)).matches, (await C.fromCipher(V, plain, uk)).reprompt], [[null], 0]);
+    assert.equal(C.RULES, true);
+});

@@ -11,9 +11,12 @@
     // later fields under a wiped (all-zero) key, which anyone can open. So a seal keeps the key it began with and is never
     // returned, and so never sent, unless that key is still the vault's when it ends.
     const LOCKED = 'Your vault locked before this was saved.';
+    // A vault-cipher.js cached from before (an hour at most) writes every website with the default match rule and no
+    // re-prompt, so a website marked Never would be offered: nothing is sealed with it until the page is reloaded.
     async function sealItem(kind, record) {
         const key = st.key;
         if (!key) throw new Error(LOCKED);
+        if (C && !C.RULES) throw new Error('Locker was updated. Reload the page and try again.');
         const data = C ? JSON.stringify(await C.toCipher(V, kind, record, key)) : await V.encrypt(JSON.stringify(record), key);
         if (st.key !== key) throw new Error(LOCKED);
         return data;
@@ -290,7 +293,7 @@
                 // Checked against the vault as it is now (plan 322): what is already in it is not saved again, so a second
                 // try after a failure or a lost reply adds only the rest.
                 await decryptAll(await api('/api/v1/vault/sync'));
-                const existing = st.items.filter((it) => !it.row.deleted_at && !it.data.broken).map((it) => Object.assign({}, it.data, { kind: it.row.type }));
+                const existing = st.items.filter((it) => !it.row.deleted_at && !it.data.broken).map((it) => Object.assign({}, it.data, { kind: it.row.type, favorite: !!it.row.favorite }));
                 const plan = P.newRecords(parsed.records, existing);
                 fresh = plan.fresh;
                 for (const r of fresh) {
@@ -474,7 +477,9 @@
         form.append(name.wrap);
         let site, user, pass, totp;
         if (ed.type === 'login') {
-            site = field('Website', el('input', 'ovl-input', null, { name: 'site', type: 'url', inputmode: 'url', value: (d.uris || [])[0] || '', placeholder: 'https://example.com', autocomplete: 'off' }));
+            const more = Math.max(0, (d.uris || []).length - 1);
+            site = field('Website', el('input', 'ovl-input', null, { name: 'site', type: 'url', inputmode: 'url', value: (d.uris || [])[0] || '', placeholder: 'https://example.com', autocomplete: 'off' }),
+                more ? `${more === 1 ? 'Its other website stays' : `Its ${more} other websites stay`} as they are.` : undefined);
             user = field('Username or email', el('input', 'ovl-input', null, { name: 'username', value: d.username || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
             pass = field('Password', secretInput({ name: 'password', autocomplete: 'new-password', value: d.password || '' }));
             showToggle(pass.row, pass.input);
@@ -505,13 +510,19 @@
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             msg.textContent = ''; msg.classList.remove('is-bad');
-            const record = { v: 1, name: name.input.value.trim(), notes: notes.value };
+            // What the form does not show is kept as it was: the re-prompt, and every website after the first with its
+            // match rule (Bitwarden's apps and an import give a login several, the form edits the first).
+            const record = { v: 1, name: name.input.value.trim(), notes: notes.value, reprompt: d.reprompt === 1 ? 1 : 0 };
             if (ed.type === 'login') {
                 let uri = site.input.value.trim();
-                if (uri && !/^[a-z][a-z0-9+.-]*:/i.test(uri)) uri = 'https://' + uri;
-                if (uri && !hostOf(uri)) { msg.textContent = 'That website address does not look right.'; msg.classList.add('is-bad'); return; }
-                Object.assign(record, { uris: uri ? [uri] : [], username: user.input.value.trim(), password: pass.input.value, totp: totp.input.value.trim() });
-                if (!record.name && !uri) { msg.textContent = 'Give it a name or a website.'; msg.classList.add('is-bad'); return; }
+                const had = Array.isArray(d.uris) ? d.uris : [], rules = Array.isArray(d.matches) ? d.matches : [];
+                if (uri && uri !== had[0] && !/^[a-z][a-z0-9+.-]*:/i.test(uri)) uri = 'https://' + uri;
+                if (uri && uri !== had[0] && !hostOf(uri)) { msg.textContent = 'That website address does not look right.'; msg.classList.add('is-bad'); return; }
+                const rule = (i) => (rules[i] === undefined ? null : rules[i]);
+                const rest = had.slice(1), restRules = rest.map((x, i) => rule(i + 1));
+                const uris = uri ? [uri, ...rest] : rest, matches = uri ? [had.length ? rule(0) : null, ...restRules] : restRules;
+                Object.assign(record, { uris, matches, username: user.input.value.trim(), password: pass.input.value, totp: totp.input.value.trim() });
+                if (!record.name && !uris.length) { msg.textContent = 'Give it a name or a website.'; msg.classList.add('is-bad'); return; }
             } else if (!record.name && !record.notes.trim()) { msg.textContent = 'Write something first.'; msg.classList.add('is-bad'); return; }
             const done = busy(save, 'Saving…');
             try {

@@ -68,7 +68,7 @@ test('imported into a real vault: what comes back opens to the same record, and 
     // The page's steps (vault-app.js): what the vault has now, then only the fresh records, sealed in Bitwarden's layout.
     const importFile = async (text, stopAfter = Infinity) => {
         const parsed = P.parseImport(text, '', { notes: true });
-        const { fresh, already } = P.newRecords(parsed.records, (await opened()).map((x) => x.data));
+        const { fresh, already } = P.newRecords(parsed.records, (await opened()).map((x) => ({ ...x.data, favorite: !!x.row.favorite })));
         let n = 0;
         for (const r of fresh) {
             if (n >= stopAfter) break;
@@ -131,7 +131,7 @@ async function vaultPage(t, { keyPair = true, items = [] } = {}) {
     const uk = V.makeUserKey();
     assert.equal((await call('POST', '/api/v1/vault', { salt: 'owner@openvibe.network', kdf: KDF, protected_key: await V.protectUserKey(uk, mk), auth_hash: await V.authHash(mk, 'page test') })).status, 201);
     if (keyPair) { const kp = await V.makeKeyPair(uk); assert.equal((await call('PUT', '/api/v1/vault/keys', { public_key: kp.publicKey, encrypted_private_key: kp.encryptedPrivateKey })).status, 200); }
-    for (const it of items) assert.equal((await call('POST', '/api/v1/vault/items', { type: it.type, data: await it.data(uk) })).status, 201);
+    for (const it of items) assert.equal((await call('POST', '/api/v1/vault/items', { type: it.type, favorite: !!it.favorite, data: await it.data(uk) })).status, 201);
     const { document, Event } = parseHTML('<!doctype html><html><body><div id="notice"></div><section id="vault"></section></body></html>');
     let pending = 0;
     const g = {
@@ -158,7 +158,7 @@ async function vaultPage(t, { keyPair = true, items = [] } = {}) {
     const settle = async () => { for (let quiet = 0; quiet < 50;) { await turn(); quiet = pending ? 0 : quiet + 1; } };
     await until('the unlock form', () => mount.querySelector('input[name="vault-password"]'));
     const page = {
-        ctx, call, uk, mount, notice, button, settle, V: g.OVVault,
+        ctx, call, uk, mount, notice, button, settle, Event, V: g.OVVault, C: g.OVVaultCipher,
         async unlock(open = true) {
             mount.querySelector('input[name="vault-password"]').value = 'page test';
             mount.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
@@ -247,4 +247,113 @@ test('Lock pressed while the account key pair is made: its private half is not s
     await page.settle();
     const v = (await page.call('GET', '/api/v1/vault')).body.vault;
     assert.equal(v.has_key_pair, false, 'no key pair is saved from a lock-overtaken make');
+});
+
+// Review of #292 (12-27). 1: a website marked Never (and an exact rule, and a re-prompt) is a restriction; the import
+// keeps it as Bitwarden wrote it, and the item Bitwarden's apps sync carries it.
+const RULES_JSON = JSON.stringify({ encrypted: false, folders: [], items: [
+    { ...base, id: 'r1', type: 1, name: 'Ruled', notes: null, favorite: false, reprompt: 1, login: { username: 'ada', password: 'pw', totp: null, uris: [
+        { match: null, uri: 'https://example.com/login' }, { match: 5, uri: 'https://admin.example.com/panel' }, { match: 3, uri: 'https://example.com/exact?a=1' }] } },
+] });
+test('a website marked Never, an exact rule and a re-prompt come in as Bitwarden wrote them', () => {
+    const [r] = P.parseImport(RULES_JSON, 'bitwarden_export.json', { notes: true }).records;
+    assert.deepEqual([r.uris, r.matches, r.reprompt], [['https://example.com', 'https://admin.example.com/panel', 'https://example.com/exact?a=1'], [null, 5, 3], 1]);
+    // A reader of one website only (app.js's old list, a cached vault-app.js) saves site with the default rule: never a Never one.
+    const never = P.parseImport(JSON.stringify({ items: [{ type: 1, name: 'N', login: { password: 'pw', uris: [{ uri: 'https://no.example', match: 5 }, { uri: 'https://yes.example/x' }] } }] })).records[0];
+    assert.deepEqual([never.site, never.uris], ['https://yes.example', ['https://no.example', 'https://yes.example']]);
+    const { record } = P.vaultRecord(r);
+    assert.deepEqual([record.uris, record.matches, record.reprompt], [r.uris, [null, 5, 3], 1]);
+    // The same login without the rule or the re-prompt is another record, not a copy of this one.
+    const plain = { ...r, kind: 'login', matches: [null, null, null] };
+    assert.equal(P.newRecords([r], [plain]).fresh.length, 1);
+    assert.equal(P.newRecords([r], [{ ...r, reprompt: 0 }]).fresh.length, 1);
+    assert.equal(P.newRecords([r], [{ ...r }]).fresh.length, 0);
+});
+
+test('the page imports a website marked Never with its rule, so Bitwarden\'s apps never offer the password there', async (t) => {
+    const page = await vaultPage(t);
+    await page.unlock();
+    await page.choose(RULES_JSON, 'bitwarden_export.json');
+    await until('the import to end', () => page.notice.textContent.startsWith('Imported'));
+    await page.settle();
+    const [it] = await page.stored();
+    const c = JSON.parse(it.data);
+    assert.deepEqual(c.login.uris.map((u) => u.match), [null, 5, 3], 'each website keeps its match rule in the stored cipher');
+    assert.equal(c.reprompt, 1, 'the re-prompt is kept');
+    const back = await C.fromCipher(V, it.data, page.uk);
+    assert.deepEqual([back.uris, back.matches, back.reprompt], [['https://example.com', 'https://admin.example.com/panel', 'https://example.com/exact?a=1'], [null, 5, 3], 1]);
+});
+
+// 2: only Bitwarden's own CSV says what kind a row is.
+test('another manager\'s CSV with a type column: every row is a login, as before', () => {
+    const p = P.parseImport('type,name,url,username,password\ncredential,Mail,https://mail.example,ada,pw\nnote,Shop,https://shop.example,bob,pw2\n', 'export.csv', { notes: true });
+    assert.deepEqual(p.records.map((r) => [r.kind, r.name, r.uris]), [['login', 'Mail', ['https://mail.example']], ['login', 'Shop', ['https://shop.example']]]);
+    assert.deepEqual([p.skipped, p.left], [0, {}]);
+});
+
+// 3: Bitwarden's login_uri joins websites by commas, with or without a scheme.
+test('Bitwarden CSV: a second website without a scheme is a website of its own; a comma in a query is not', () => {
+    const head = 'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n';
+    const p = P.parseImport(head + ',,login,Two,,,0,"https://first.example/a,second.example",ada,pw,\n'
+        + ',,login,Query,,,0,"https://q.example/a?x=1,2,third.example:8443/p",bob,pw,\n'
+        + ',,login,Guarded,,,1,https://g.example,cy,pw,\n', 'bitwarden_export.csv');
+    assert.deepEqual(p.records.map((r) => r.uris), [['https://first.example', 'https://second.example'], ['https://q.example', 'https://third.example:8443'], ['https://g.example']]);
+    assert.deepEqual(p.records.map((r) => r.reprompt), [0, 0, 1], 'Bitwarden\'s reprompt column is kept');
+});
+
+// 4: a star is part of the record.
+test('the page: a starred login beside the same one unstarred is saved with its star; the same starred one again is not', async (t) => {
+    const login = { v: 1, name: 'Starred', uris: ['https://star.example'], username: 'ada', password: 'pw', totp: '', notes: '' };
+    const page = await vaultPage(t, { items: [
+        { type: 'login', data: async (uk) => JSON.stringify(await C.toCipher(V, 'login', login, uk)) },
+        { type: 'login', favorite: true, data: async (uk) => JSON.stringify(await C.toCipher(V, 'login', { ...login, name: 'Kept' }, uk)) },
+    ] });
+    await page.unlock();
+    const file = JSON.stringify({ encrypted: false, folders: [], items: [
+        { type: 1, name: 'Starred', favorite: true, login: { username: 'ada', password: 'pw', uris: [{ uri: 'https://star.example' }] } },
+        { type: 1, name: 'Kept', favorite: true, login: { username: 'ada', password: 'pw', uris: [{ uri: 'https://star.example' }] } },
+    ] });
+    await page.choose(file, 'bitwarden_export.json');
+    await until('the import to end', () => page.notice.textContent.startsWith('Imported'));
+    assert.equal(page.notice.textContent, 'Imported 1 from Bitwarden; 1 already in your vault.');
+    await page.settle();
+    const items = await Promise.all((await page.stored()).map(async (it) => [(await C.fromCipher(V, it.data, page.uk)).name, it.favorite]));
+    assert.deepEqual(items.sort(), [['Kept', true], ['Starred', false], ['Starred', true]]);
+});
+
+// 5 (older than #292): the form shows the first website; an edit keeps the others, their rules and the re-prompt.
+test('the page: changing only the password of a login with several websites keeps every website and its rule', async (t) => {
+    const login = { v: 1, name: 'Many', uris: ['https://one.example', 'https://two.example', 'https://admin.one.example'], matches: [null, 1, 5],
+        username: 'ada', password: 'old password', totp: '', notes: '', reprompt: 1 };
+    const page = await vaultPage(t, { items: [{ type: 'login', data: async (uk) => JSON.stringify(await C.toCipher(V, 'login', login, uk)) }] });
+    await page.unlock();
+    await until('the login', () => page.button('Edit'));
+    // linkedom draws no layout: the editor's scroll into view is a no-op here.
+    let proto = page.mount; while (proto && !Object.prototype.hasOwnProperty.call(proto, 'click')) proto = Object.getPrototypeOf(proto);
+    proto.scrollIntoView = function () {};
+    t.after(() => { delete proto.scrollIntoView; });
+    page.button('Edit').click();
+    await until('the editor', () => page.mount.querySelector('.vault-form input[name="password"]'));
+    const form = page.mount.querySelector('.vault-form');
+    assert.equal(form.querySelector('input[name="site"]').value, 'https://one.example');
+    assert.match(form.textContent, /Its 2 other websites stay as they are\./);
+    form.querySelector('input[name="password"]').value = 'new password';
+    form.dispatchEvent(new page.Event('submit', { cancelable: true }));
+    await until('saved', () => page.notice.textContent === 'Saved.');
+    await page.settle();
+    const [it] = await page.stored();
+    const back = await C.fromCipher(V, it.data, page.uk);
+    assert.deepEqual([back.password, back.uris, back.matches, back.reprompt], ['new password', login.uris, [null, 1, 5], 1]);
+});
+
+// The twin of 1: a vault-cipher.js cached from before this (an hour at most) writes every rule as the default, so the page
+// seals nothing with it until it is reloaded.
+test('the page with a vault-cipher.js from before (no RULES): an import saves nothing and asks for a reload', async (t) => {
+    const page = await vaultPage(t);
+    await page.unlock();
+    delete page.C.RULES;
+    await page.choose(RULES_JSON, 'bitwarden_export.json');
+    await until('the import to stop', () => /Reload the page/.test(page.notice.textContent));
+    await page.settle();
+    assert.equal((await page.stored()).length, 0, 'nothing written with the default rule in place of Never');
 });
