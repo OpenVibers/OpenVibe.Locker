@@ -10,7 +10,8 @@
                                         secureNote?: { type: 0 }, fields?: [{ name, value, type, linkedId }] }
                                       (every string an EncString)
      fromCipher(V, data, key)         the record vault-app draws: { name, notes, username, password, totp, uris, matches,
-                                      reprompt, fields }; an item with its own key (Bitwarden's apps: cipher.key) is opened with that
+                                      reprompt, fields }; an item with its own key (Bitwarden's apps: cipher.key) is opened with that.
+                                      Custom fields that do not open leave them out and set partial: true (never to be saved)
      RULES                            true: this copy keeps each website's match rule (record.matches[i], Bitwarden's 0-5,
                                       null for the default) and the re-prompt (record.reprompt 1) both ways. A website
                                       marked Never or a re-prompt is a restriction; writing it as the default would offer
@@ -94,13 +95,18 @@
             var list = Array.isArray(c.login.uris) ? c.login.uris : [];
             for (var i = 0; i < list.length; i++) if (list[i] && list[i].uri) { r.uris.push(await V.decryptText(list[i].uri, key)); r.matches.push(matchOf(list[i].match)); }
         }
+        // Custom fields this device cannot open do not hide a login that opens (before 12-23 they were not read at all):
+        // the record comes back without them, marked partial, and vault-app.js never seals a partial record over the item.
         if (Array.isArray(c.fields)) {
-            r.fields = [];
-            for (var j = 0; j < c.fields.length; j++) {
-                var f = c.fields[j] || {};
-                r.fields.push({ name: await decOrEmpty(V, f.name, key), value: await decOrEmpty(V, f.value, key),
-                    type: Number.isInteger(f.type) ? f.type : 0, linkedId: Number.isInteger(f.linkedId) ? f.linkedId : null });
-            }
+            var fields = [];
+            try {
+                for (var j = 0; j < c.fields.length; j++) {
+                    var f = c.fields[j] || {};
+                    fields.push({ name: await decOrEmpty(V, f.name, key), value: await decOrEmpty(V, f.value, key),
+                        type: Number.isInteger(f.type) ? f.type : 0, linkedId: Number.isInteger(f.linkedId) ? f.linkedId : null });
+                }
+                r.fields = fields;
+            } catch (e) { r.partial = true; }
         }
         return r;
     }

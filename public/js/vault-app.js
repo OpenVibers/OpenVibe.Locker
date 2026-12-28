@@ -13,12 +13,15 @@
     const LOCKED = 'Your vault locked before this was saved.';
     // A vault-cipher.js cached from before (an hour at most) writes every website with the default match rule and no
     // re-prompt, so a website marked Never would be offered: nothing is sealed with it until the page is reloaded. One
-    // from before custom fields (no FIELDS) drops them all, the hardware key marks included: a record that has any is
-    // not sealed with it either.
+    // from before custom fields (no FIELDS) never read them, so a login it opened looks as if it had none and an edit
+    // would write it back with none, the hardware key marks included: nothing is sealed with that one either. Nor is a
+    // record this device opened only in part (UNREAD): saved, it would replace what it could not read.
+    const UNREAD = 'Part of this item could not be opened on this device, so Locker will not save over it. Open it where it was made, or reload the page.';
     async function sealItem(kind, record) {
         const key = st.key;
         if (!key) throw new Error(LOCKED);
-        if (C && (!C.RULES || (!C.FIELDS && Array.isArray(record.fields) && record.fields.length))) throw new Error('Locker was updated. Reload the page and try again.');
+        if (C && (!C.RULES || !C.FIELDS)) throw new Error('Locker was updated. Reload the page and try again.');
+        if (record && (record.broken || record.partial)) throw new Error(UNREAD);
         const data = C ? JSON.stringify(await C.toCipher(V, kind, record, key)) : await V.encrypt(JSON.stringify(record), key);
         if (st.key !== key) throw new Error(LOCKED);
         return data;
@@ -460,7 +463,7 @@
         const box = el('section', 'panel vault-keys', null, { 'aria-label': 'Second hardware key' });
         box.append(el('h2', null, 'Second hardware key'),
             el('p', null, `${c.confirmed} of ${c.onFirst} on the first key are confirmed on the second. ${c.pending} copying, ${c.notStarted} not started.`));
-        if (c.unreadable) box.append(el('p', 'warning', `${c.unreadable} login${c.unreadable === 1 ? '' : 's'} could not be opened on this device, so ${c.unreadable === 1 ? 'it is' : 'they are'} not counted.`));
+        if (c.unreadable) box.append(el('p', 'warning', `${c.unreadable} login${c.unreadable === 1 ? '' : 's'} could not be opened in full on this device, so ${c.unreadable === 1 ? 'it is' : 'they are'} not counted.`));
         if (c.left.length) {
             const list = el('ol', 'vault-keys-left');
             for (const x of c.left) {
@@ -511,6 +514,9 @@
             form.append(kinds);
         }
         const d = ed.data;
+        // Opened only in part (or not at all: the placeholder name): shown, and can go to the trash, never saved over.
+        const unread = !!(d.broken || d.partial);
+        if (unread) form.append(el('p', 'warning', UNREAD));
         const name = field('Name', el('input', 'ovl-input', null, { name: 'name', value: d.name || '', autocomplete: 'off', placeholder: ed.type === 'note' ? 'Wi-Fi at home' : 'Example' }));
         form.append(name.wrap);
         let site, user, pass, totp;
@@ -566,6 +572,7 @@
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             msg.textContent = ''; msg.classList.remove('is-bad');
+            if (unread) { msg.textContent = UNREAD; msg.classList.add('is-bad'); return; }
             // What the form does not show is kept as it was: the re-prompt, and every website after the first with its
             // match rule (Bitwarden's apps and an import give a login several, the form edits the first).
             const record = { v: 1, name: name.input.value.trim(), notes: notes.value, reprompt: d.reprompt === 1 ? 1 : 0 };

@@ -28,34 +28,42 @@
         ['code', 'Code'], ['ai', 'AI'], ['channels', 'Channels']];
     var RANK = {}; PRIORITIES.forEach(function (p, i) { RANK[p[0]] = i; });
 
-    function valueOf(fields, name) {
-        var list = Array.isArray(fields) ? fields : [];
-        for (var i = 0; i < list.length; i++) if (list[i] && list[i].name === name) return String(list[i].value || '').trim().toLowerCase();
-        return '';
+    // Each mark is one tracked field: the first of that name whose value Locker reads. Every other field, a second one of
+    // the same name included (a hidden note an app keeps there, a Bitwarden boolean "true"), is never read or written.
+    function norm(f) { return String(f.value || '').trim().toLowerCase(); }
+    var READS = {};
+    READS[FIRST] = function (v) { return v === 'on'; };
+    READS[SECOND] = function (v) { return v === 'pending' || v === 'confirmed'; };
+    READS[PRIORITY] = function (v) { return Object.prototype.hasOwnProperty.call(RANK, v); };
+    function tracked(list, name) {
+        for (var i = 0; i < list.length; i++) if (list[i] && list[i].name === name && READS[name](norm(list[i]))) return i;
+        return -1;
     }
+    function listOf(record) { return Array.isArray(record && record.fields) ? record.fields : []; }
+    function valueOf(list, name) { var i = tracked(list, name); return i < 0 ? '' : norm(list[i]); }
     function read(record) {
-        var f = record && record.fields;
-        var second = valueOf(f, SECOND), priority = valueOf(f, PRIORITY);
-        return {
-            first: valueOf(f, FIRST) === 'on',
-            second: second === 'pending' || second === 'confirmed' ? second : '',
-            priority: Object.prototype.hasOwnProperty.call(RANK, priority) ? priority : '',
-        };
+        var list = listOf(record);
+        return { first: valueOf(list, FIRST) === 'on', second: valueOf(list, SECOND), priority: valueOf(list, PRIORITY) };
     }
-    // Only a mark that changed is written again. A field of the same name whose value Locker does not read (a Bitwarden
-    // boolean "true", a priority typed in an app) is kept as it is by an edit that leaves that mark alone.
+    // Only a mark that changed is written again, and only its tracked field: changed in place (its type and position
+    // kept), removed when the mark is cleared, or added at the end when there was none.
     function write(record, marks) {
-        var was = read(record), m = marks || {};
+        var list = listOf(record), was = read(record), m = marks || {};
         var want = {};
         want[FIRST] = m.first ? 'on' : '';
         want[SECOND] = m.second === 'pending' || m.second === 'confirmed' ? m.second : '';
         want[PRIORITY] = Object.prototype.hasOwnProperty.call(RANK, m.priority) ? m.priority : '';
         var had = {};
         had[FIRST] = was.first ? 'on' : ''; had[SECOND] = was.second; had[PRIORITY] = was.priority;
-        var changed = [FIRST, SECOND, PRIORITY].filter(function (n) { return want[n] !== had[n]; });
-        var kept = (Array.isArray(record && record.fields) ? record.fields : []).filter(function (f) { return !f || changed.indexOf(f.name) < 0; });
-        changed.forEach(function (n) { if (want[n]) kept.push({ name: n, value: want[n], type: 0 }); });
-        return kept;
+        var out = list.slice(), drop = {}, added = [];
+        [FIRST, SECOND, PRIORITY].forEach(function (n) {
+            if (want[n] === had[n]) return;
+            var i = tracked(list, n);
+            if (i < 0) added.push({ name: n, value: want[n], type: 0 });
+            else if (want[n]) out[i] = Object.assign({}, list[i], { value: want[n] });
+            else drop[i] = true;
+        });
+        return out.filter(function (f, i) { return !drop[i]; }).concat(added);
     }
     function check(before, after) {
         if (before && before.first && !(after && after.first)) return 'Keep it on the first key. Locker never takes an entry off it: the first key stays your way back in.';
@@ -67,8 +75,9 @@
         var out = { onFirst: 0, confirmed: 0, pending: 0, notStarted: 0, unreadable: 0, left: [] };
         (Array.isArray(items) ? items : []).forEach(function (it) {
             if (!it || !it.row || it.row.deleted_at || it.row.type !== 'login') return;
-            // One this device could not open is not "not on a key": it is unknown, and said so.
-            if (!it.data || it.data.broken) { out.unreadable++; return; }
+            // One this device could not open (or open in full: partial, vault-cipher.js) is not "not on a key": it is
+            // unknown, and said so.
+            if (!it.data || it.data.broken || it.data.partial) { out.unreadable++; return; }
             var m = read(it.data);
             if (!m.first) return;
             out.onFirst++;

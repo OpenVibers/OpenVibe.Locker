@@ -111,7 +111,7 @@ test('a caller that does not ask for notes (a vault-app.js from before) gets log
     assert.equal(csv.skipped, 2);
 });
 
-// The real page (vault-core, vault-cipher, paper-sheet, passwords and vault-app, as /passwords loads them) in a DOM,
+// The real page (vault-core, vault-cipher, hardware-keys, paper-sheet, passwords and vault-app, as /passwords loads them) in a DOM,
 // talking to a real local Locker. Nothing below copies the page's steps: it clicks and chooses a file.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -123,7 +123,7 @@ async function until(what, cond) {
     for (let i = 0; i < 200000; i++) { if (cond()) return; await turn(); }
     throw new Error(`never: ${what}`);
 }
-async function vaultPage(t, { keyPair = true, items = [] } = {}) {
+async function vaultPage(t, { keyPair = true, items = [], before } = {}) {
     const ctx = await boot();
     t.after(() => ctx.close());
     const call = async (method, url, json) => { const r = await ctx.request(method, url, { json }); const x = await r.text(); return { status: r.status, body: x ? JSON.parse(x) : null }; };
@@ -133,12 +133,20 @@ async function vaultPage(t, { keyPair = true, items = [] } = {}) {
     if (keyPair) { const kp = await V.makeKeyPair(uk); assert.equal((await call('PUT', '/api/v1/vault/keys', { public_key: kp.publicKey, encrypted_private_key: kp.encryptedPrivateKey })).status, 200); }
     for (const it of items) assert.equal((await call('POST', '/api/v1/vault/items', { type: it.type, favorite: !!it.favorite, data: await it.data(uk) })).status, 201);
     const { document, Event } = parseHTML('<!doctype html><html><body><div id="notice"></div><section id="vault"></section></body></html>');
+    // linkedom has no input.checked (the editor's "On the first key" box): the browser's, reflecting the attribute.
+    const inputProto = Object.getPrototypeOf(document.createElement('input'));
+    if (!('checked' in inputProto)) {
+        Object.defineProperty(inputProto, 'checked', { configurable: true, get() { return this.hasAttribute('checked'); }, set(on) { if (on) this.setAttribute('checked', ''); else this.removeAttribute('checked'); } });
+        t.after(() => { delete inputProto.checked; });
+    }
     let pending = 0;
     const g = {
         document, Event, crypto: globalThis.crypto, TextEncoder, TextDecoder, URL, btoa, atob, console,
         // The page's timers (the 15-minute lock, a notice fading) never hold the test process open.
         setTimeout: (f, ms) => { const h = setTimeout(f, ms); h.unref(); return h; }, clearTimeout, setInterval: () => 0, addEventListener() {},
         navigator: {},
+        // The browser's new Option(text, value, defaultSelected, selected), which the editor's selects use.
+        Option: function (text, value, d, selected) { const o = document.createElement('option'); o.textContent = text; o.setAttribute('value', value); if (selected) o.setAttribute('selected', ''); return o; },
         async fetch(url, opts = {}) {
             pending++;
             try { return await fetch(ctx.base + url, { method: opts.method || 'GET', headers: { ...opts.headers, Authorization: `Bearer ${SUBJECT}` }, body: opts.body }); } finally { pending--; }
@@ -146,7 +154,7 @@ async function vaultPage(t, { keyPair = true, items = [] } = {}) {
     };
     g.window = g;
     vm.createContext(g);
-    for (const f of ['vault-core.js', 'vault-cipher.js', 'paper-sheet.js', 'passwords.js', 'vault-app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', f), 'utf8'), g, { filename: f });
+    for (const f of ['vault-core.js', 'vault-cipher.js', 'hardware-keys.js', 'paper-sheet.js', 'passwords.js', 'vault-app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', f), 'utf8'), g, { filename: f });
     // Vault crypto in flight counts as busy too: an RSA key pair takes far longer than a few turns of the loop.
     for (const name of ['encrypt', 'decrypt', 'decryptText', 'makeKeyPair', 'unlock']) {
         const real = g.OVVault[name];
@@ -157,6 +165,8 @@ async function vaultPage(t, { keyPair = true, items = [] } = {}) {
     // Every request answered, no vault crypto running and nothing new for a while: the page has done what it was doing.
     const settle = async () => { for (let quiet = 0; quiet < 50;) { await turn(); quiet = pending ? 0 : quiet + 1; } };
     await until('the unlock form', () => mount.querySelector('input[name="vault-password"]'));
+    // A script cached from before, swapped in before the vault is opened: everything it reads, it reads its own way.
+    if (before) before(g);
     const page = {
         ctx, call, uk, mount, notice, button, settle, Event, V: g.OVVault, C: g.OVVaultCipher,
         async unlock(open = true) {
@@ -358,38 +368,80 @@ test('the page with a vault-cipher.js from before (no RULES): an import saves no
     assert.equal((await page.stored()).length, 0, 'nothing written with the default rule in place of Never');
 });
 
-// Plan 321 fitted to the rule above: a vault-cipher.js from before custom fields (RULES but no FIELDS) drops every one on
-// an edit, a Bitwarden app's own and the hardware key marks, so a login that has any is not sealed with it; the page
-// with the current copy keeps them.
-test('the page: an edit keeps a login\'s custom fields, and a vault-cipher.js without FIELDS saves nothing in their place', async (t) => {
-    const login = { v: 1, name: 'Registrar', uris: ['https://registrar.example'], matches: [null], username: 'ops', password: 'old password', totp: '', notes: '', reprompt: 0,
-        fields: [{ name: 'Account PIN', value: 'pin-not-shown', type: 1, linkedId: null }, { name: 'Hardware key 1', value: 'on', type: 0, linkedId: null }] };
-    const page = await vaultPage(t, { items: [{ type: 'login', data: async (uk) => JSON.stringify(await C.toCipher(V, 'login', login, uk)) }] });
-    await page.unlock();
-    await until('the login', () => page.button('Edit'));
+// Plan 321 fitted to the rule above: a vault-cipher.js from before custom fields (RULES but no FIELDS) never reads them,
+// so a login it opened at unlock looks as if it had none, and an edit would write it back with none (a Bitwarden app's
+// own and the hardware key marks). Nothing is saved with it; the page with the current copy keeps them.
+const FIELDS_LOGIN = { v: 1, name: 'Registrar', uris: ['https://registrar.example'], matches: [null], username: 'ops', password: 'old password', totp: '', notes: '', reprompt: 0,
+    fields: [{ name: 'Account PIN', value: 'pin-not-shown', type: 1, linkedId: null }, { name: 'Hardware key 1', value: 'on', type: 0, linkedId: null }] };
+function noScroll(t, page) {
     let proto = page.mount; while (proto && !Object.prototype.hasOwnProperty.call(proto, 'click')) proto = Object.getPrototypeOf(proto);
     proto.scrollIntoView = function () {};
     t.after(() => { delete proto.scrollIntoView; });
-    const save = async (password) => {
-        page.button('Edit').click();
-        await until('the editor', () => page.mount.querySelector('.vault-form input[name="password"]'));
-        const form = page.mount.querySelector('.vault-form');
-        form.querySelector('input[name="password"]').value = password;
-        form.dispatchEvent(new page.Event('submit', { cancelable: true }));
-        return form;
-    };
-    const stale = page.C.FIELDS;
-    delete page.C.FIELDS;
-    const form = await save('stale password');
+}
+const rowOf = (page, title) => [...page.mount.querySelectorAll('.vault-row')].find((r) => r.querySelector('h3').textContent === title);
+async function editAndSave(page, title, password) {
+    const edit = [...rowOf(page, title).querySelectorAll('button')].find((b) => b.textContent === 'Edit');
+    edit.click();
+    await until('the editor', () => page.mount.querySelector('.vault-form input[name="password"]'));
+    const form = page.mount.querySelector('.vault-form');
+    form.querySelector('input[name="password"]').value = password;
+    form.dispatchEvent(new page.Event('submit', { cancelable: true }));
+    return form;
+}
+test('the page with a vault-cipher.js from before custom fields, from unlock: an edit saves nothing and asks for a reload', async (t) => {
+    const page = await vaultPage(t, {
+        items: [{ type: 'login', data: async (uk) => JSON.stringify(await C.toCipher(V, 'login', FIELDS_LOGIN, uk)) }],
+        before(g) {
+            // The copy from before: no FIELDS, and fromCipher/toCipher that know nothing of fields.
+            const c = g.OVVaultCipher, from = c.fromCipher, to = c.toCipher;
+            delete c.FIELDS;
+            c.fromCipher = async (...a) => { const r = await from(...a); delete r.fields; delete r.partial; return r; };
+            c.toCipher = async (...a) => { const out = await to(...a); delete out.fields; return out; };
+        },
+    });
+    await page.unlock();
+    noScroll(t, page);
+    const was = (await page.stored())[0];
+    const form = await editAndSave(page, 'Registrar', 'stale password');
     await until('the save to stop', () => /Reload the page/.test(form.textContent));
     await page.settle();
-    let back = await C.fromCipher(V, (await page.stored())[0].data, page.uk);
-    assert.deepEqual([back.password, back.fields], ['old password', login.fields], 'nothing saved without the fields');
-    page.C.FIELDS = stale;
-    page.mount.querySelector('.vault-form').remove();
-    await save('new password');
+    const now = (await page.stored())[0];
+    assert.deepEqual([now.data, now.revision], [was.data, was.revision], 'nothing written');
+    const back = await C.fromCipher(V, now.data, page.uk);
+    assert.deepEqual([back.password, back.fields], ['old password', FIELDS_LOGIN.fields]);
+});
+test('the page: an edit keeps a login\'s custom fields', async (t) => {
+    const page = await vaultPage(t, { items: [{ type: 'login', data: async (uk) => JSON.stringify(await C.toCipher(V, 'login', FIELDS_LOGIN, uk)) }] });
+    await page.unlock();
+    noScroll(t, page);
+    await editAndSave(page, 'Registrar', 'new password');
     await until('saved', () => page.notice.textContent === 'Saved.');
     await page.settle();
-    back = await C.fromCipher(V, (await page.stored())[0].data, page.uk);
-    assert.deepEqual([back.password, back.fields], ['new password', login.fields]);
+    const back = await C.fromCipher(V, (await page.stored())[0].data, page.uk);
+    assert.deepEqual([back.password, back.fields], ['new password', FIELDS_LOGIN.fields]);
+});
+
+// Review of 177c60a, point 4: a login whose custom field does not open here still shows its password, and one that does
+// not open at all shows a placeholder name; Edit then Save on either would write what this device saw over the item.
+test('the page: a login opened only in part, or not at all, is shown and never saved over', async (t) => {
+    const other = V.makeUserKey();
+    const page = await vaultPage(t, { items: [
+        { type: 'login', data: async (uk) => { const c = await C.toCipher(V, 'login', FIELDS_LOGIN, uk); c.fields[0].value = await V.encrypt('pin-not-shown', other); return JSON.stringify(c); } },
+        { type: 'login', data: async () => JSON.stringify(await C.toCipher(V, 'login', { name: 'Elsewhere', username: 'x', password: 'not here' }, other)) },
+    ] });
+    await page.unlock();
+    noScroll(t, page);
+    const before = await page.stored();
+    const registrar = rowOf(page, 'Registrar');
+    assert.ok(registrar, 'the partial login is listed by its own name');
+    assert.ok([...registrar.querySelectorAll('button')].some((b) => b.textContent === 'Copy password'), 'and its password can be copied');
+    assert.ok(rowOf(page, 'An item this device could not open'), 'the other one is the placeholder');
+    for (const title of ['Registrar', 'An item this device could not open']) {
+        const form = await editAndSave(page, title, 'overwritten');
+        await until('the save to stop', () => /will not save over it/.test(form.querySelector('.ovl-msg').textContent));
+        await page.settle();
+        [...form.querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click();
+    }
+    const after = await page.stored();
+    assert.deepEqual(after.map((it) => [it.id, it.data, it.revision]), before.map((it) => [it.id, it.data, it.revision]), 'neither item written');
 });

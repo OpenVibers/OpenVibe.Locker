@@ -97,8 +97,46 @@ test('an edit that leaves the marks alone keeps fields of the same name that Loc
     // The editor's marks default to what it read; saving a new password must not erase the app's fields.
     const saved = await C.fromCipher(V, await C.toCipher(V, 'login', Object.assign({}, opened, { password: 'new', fields: H.write(opened, before) }), uk), uk);
     assert.deepEqual(saved.fields, fromApp.fields, 'every field kept, in order, with its type');
-    // Changing one mark rewrites only that one.
+    // Changing one mark adds Locker's own field for it; the app's boolean of the same name is not Locker's, and stays.
     const marked = H.write(opened, Object.assign({}, before, { first: true }));
-    assert.deepEqual(marked, [fromApp.fields[1], fromApp.fields[2], { name: H.FIRST, value: 'on', type: 0 }]);
+    assert.deepEqual(marked, [...fromApp.fields, { name: H.FIRST, value: 'on', type: 0 }]);
     assert.deepEqual(H.read({ fields: marked }), { first: true, second: '', priority: '' });
+});
+
+// Review of 177c60a, point 3: the mark is read from one field, so a change writes that field and no other of its name.
+test('a changed mark rewrites only the field it was read from, in place, and keeps another field of the same name', () => {
+    const hidden = { name: H.SECOND, value: 'kept in the app, not a mark', type: 1, linkedId: null };
+    const record = { fields: [
+        { name: H.FIRST, value: 'on', type: 0, linkedId: null },
+        hidden,
+        { name: H.SECOND, value: 'Pending', type: 1, linkedId: null },
+        { name: 'Recovery email', value: 'x', type: 0, linkedId: null }] };
+    assert.deepEqual(H.read(record), { first: true, second: 'pending', priority: '' }, 'the field Locker reads, past one it does not');
+    const confirmed = H.write(record, { first: true, second: 'confirmed', priority: '' });
+    assert.deepEqual(confirmed, [record.fields[0], hidden, { name: H.SECOND, value: 'confirmed', type: 1, linkedId: null }, record.fields[3]],
+        'changed in place, its hidden type kept; the other "Hardware key 2" untouched');
+    assert.deepEqual(H.read({ fields: confirmed }).second, 'confirmed');
+    const cleared = H.write({ fields: confirmed }, { first: true, second: '', priority: '' });
+    assert.deepEqual(cleared, [record.fields[0], hidden, record.fields[3]], 'clearing it removes that field only');
+    assert.deepEqual(H.read({ fields: cleared }).second, '');
+    assert.deepEqual(H.write({ fields: [hidden] }, { first: true, second: 'pending' }), [hidden, { name: H.FIRST, value: 'on', type: 0 }, { name: H.SECOND, value: 'pending', type: 0 }],
+        'a mark with no field of its own is added; the unread one is left');
+});
+
+// Review of 177c60a, point 4: before custom fields were read, a login with one this device cannot open still showed its
+// password. It still does, marked partial (never saved over: test/vault-import.test.js), and is not counted as on a key.
+test('a custom field that does not open leaves the login readable, marked partial, without the fields', async () => {
+    const uk = V.makeUserKey(), other = V.makeUserKey();
+    const login = { name: 'Registrar', uris: ['https://registrar.example'], username: 'ops', password: 'still-readable', totp: '',
+        fields: [{ name: H.FIRST, value: 'on', type: 0, linkedId: null }] };
+    const c = await C.toCipher(V, 'login', login, uk);
+    c.fields.push({ name: await V.encrypt('Account PIN', uk), value: await V.encrypt('1234', other), type: 1, linkedId: null });
+    const back = await C.fromCipher(V, JSON.stringify(c), uk);
+    assert.deepEqual([back.name, back.username, back.password, back.uris], ['Registrar', 'ops', 'still-readable', ['https://registrar.example']]);
+    assert.equal(back.partial, true);
+    assert.equal(back.fields, undefined, 'no half list of fields to save back');
+    const full = await C.fromCipher(V, JSON.stringify(await C.toCipher(V, 'login', login, uk)), uk);
+    assert.equal(full.partial, undefined, 'one that opens in full is not partial');
+    const cov = H.coverage([{ row: { id: 'p', type: 'login', deleted_at: null }, data: back }]);
+    assert.deepEqual([cov.onFirst, cov.unreadable], [0, 1], 'its marks are unknown, and counted as such');
 });
