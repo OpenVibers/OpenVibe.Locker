@@ -211,6 +211,7 @@ async function createApp(options = {}) {
     // Discovery endpoints come from the shared layer; the public Markdown twins themselves are served by pages.js
     // with one canonical home/docs scope and canonical URLs (auto twins would also cover legal/other public pages).
     app.get('/.well-known/agent.json', (_req, res) => res.json(agentCard));
+    require('./llms').mount(app);
     agent.mount(app, { descriptor, auto: false });
     app.use(express.static(path.join(__dirname, '..', 'public'), { index: false, maxAge: '1h' }));
     app.use(require('./pages').createPages({ config }));
