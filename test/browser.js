@@ -178,6 +178,13 @@ const { boot, SUBJECT, OTHER, locker } = require('./helpers');
             await p.locator('#vault input[name=vault-password]').fill(vaultPassword);
             await p.locator('#vault button[type=submit]').click();
             await p.waitForFunction(() => document.querySelectorAll('.vault-row').length === 2, null, { timeout: 60000 });
+            await p.waitForFunction(() => /\d{3} \d{3}/.test(document.querySelector('.vault-row .login-code')?.textContent || ''), null, { timeout: 10000 });
+            // Ctrl+P on the open vault, with no sheet approved: no username, no live two-factor code, only how to print.
+            await p.emulateMedia({ media: 'print' });
+            const ctrlP = await p.evaluate(() => document.body.innerText);
+            await p.emulateMedia({ media: 'screen' });
+            assert.equal(/alice@example\.test|\d{3} \d{3}/.test(ctrlP), false, `${at}: the browser's own Print on the open vault prints no username or code`);
+            assert.match(ctrlP, /Your vault does not print\./, `${at}: the printed page says how to print`);
             await p.locator('.vault-row', { hasText: 'alice@example.test' }).locator('button[data-sheet]').click();
             const sheet = p.locator('.vault-sheet'); await sheet.waitFor({ timeout: 10000 });
             assert.equal(secretOnPaper(await sheet.locator('.paper-sheet').innerText()), true, `${at}: the preview shows its owner the secrets`);

@@ -102,8 +102,11 @@ html[data-ov-motion=off] .vault-row,html[data-ov-motion=off] .vault-form{animati
 .paper-sheet .paper-register-2fa{font-size:13px;font-weight:600;white-space:nowrap;color:var(--lk-muted)}
 .paper-sheet .paper-register-2fa.is-on{color:var(--lk-text)}
 @media (max-width:420px){.paper-register-row{grid-template-columns:minmax(0,1fr)}.paper-sheet .paper-register-2fa{white-space:normal}}
+/* The open vault never goes to paper by the browser's own Print (Ctrl+P): its rows show usernames and live two-factor codes.
+   Only an approved .paper-print copy prints; without one the page says how to print. */
 .paper-print{display:none}
-@media print{html:has(.paper-print){color-scheme:light!important;background:Canvas!important}html:has(.paper-print) body{background:none!important}body:has(.paper-print)>:not(.paper-print){display:none!important}.paper-print{display:block;color-scheme:light}.paper-print .paper-sheet{border-color:GrayText;background:none;color:CanvasText}.paper-print .paper-sheet *,.paper-print .paper-sheet-mark::after{color:CanvasText}.paper-print .paper-sheet-code{font-size:30px}.vault-sheet-preview{display:none!important}}
+.vault-print-note{display:none}
+@media print{.vault{display:none!important}.vault-print-note{display:block}html:has(.paper-print){color-scheme:light!important;background:Canvas!important}html:has(.paper-print) body{background:none!important}body:has(.paper-print)>:not(.paper-print){display:none!important}.paper-print{display:block;color-scheme:light}.paper-print .paper-sheet{border-color:GrayText;background:none;color:CanvasText}.paper-print .paper-sheet *,.paper-print .paper-sheet-mark::after{color:CanvasText}.paper-print .paper-sheet-code{font-size:30px}.vault-sheet-preview{display:none!important}}
 /* The second hardware key (plan 321): what is left to copy, and the marks in the editor (js/hardware-keys.js). */
 .vault-keys{display:grid;gap:10px;margin-top:16px;min-width:0}
 .vault-keys h2,.vault-keys p{margin:0}

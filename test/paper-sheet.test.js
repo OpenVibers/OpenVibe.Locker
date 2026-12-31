@@ -258,3 +258,13 @@ test('the vault page approves this preview with the vault password, keeps focus,
     assert.match(css, /\.paper-print\{display:none\}/);
     assert.match(read('server/pages.js'), /<script defer src="\/js\/paper-sheet\.js"><\/script><script defer src="\/js\/vault-app\.js">/);
 });
+
+test("the browser's own Print on the open vault puts none of it on paper, and the page says how to print", () => {
+    // The rows show usernames and live two-factor codes (vault-app.js row()); Ctrl+P with no approved copy prints neither.
+    const css = read('public/css/locker.css');
+    const print = css.slice(css.indexOf('@media print{'));
+    assert.match(print, /^@media print\{\.vault\{display:none!important\}\.vault-print-note\{display:block\}/, 'in print the vault is hidden, always');
+    assert.match(css, /\n\.vault-print-note\{display:none\}\n/, 'the note is print-only');
+    const page = read('server/pages.js').split('\n').find((l) => l.includes("r.get('/passwords'"));
+    assert.match(page, /<\/section><p class="vault-print-note" hidden>Your vault does not print\. To print, use Print list or a login's Paper sheet\.<\/p>/, 'outside the vault, so it prints; hidden on screen even with a stylesheet cached from before');
+});
