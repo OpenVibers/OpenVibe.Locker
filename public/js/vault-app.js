@@ -20,7 +20,8 @@
     async function sealItem(kind, record) {
         const key = st.key;
         if (!key) throw new Error(LOCKED);
-        if (C && (!C.RULES || !C.FIELDS)) throw new Error('Locker was updated. Reload the page and try again.');
+        // One from before PAYLOADS never read a card's, identity's or SSH key's own fields, so it would write them back empty.
+        if (C && (!C.RULES || !C.FIELDS || (kind !== 'login' && kind !== 'note' && !C.PAYLOADS))) throw new Error('Locker was updated. Reload the page and try again.');
         if (record && (record.broken || record.partial)) throw new Error(UNREAD);
         const data = C ? JSON.stringify(await C.toCipher(V, kind, record, key)) : await V.encrypt(JSON.stringify(record), key);
         if (st.key !== key) throw new Error(LOCKED);
@@ -592,6 +593,8 @@
                 if (why) { msg.textContent = why; msg.classList.add('is-bad'); keys.open = true; return; }
                 record.fields = HK.write(d, marks);
             } else if (Array.isArray(d.fields)) record.fields = d.fields;
+            // The form shows no card, identity or SSH key fields (Bitwarden's apps make those): they go back as they came.
+            for (const k of ['card', 'identity', 'sshKey']) if (d[k] && typeof d[k] === 'object') record[k] = d[k];
             const done = busy(save, 'Saving…');
             try {
                 const data = await sealItem(ed.type, record);

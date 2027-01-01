@@ -84,3 +84,25 @@ test('each website\'s match rule and the re-prompt go into the cipher and come b
     assert.deepEqual([(await C.fromCipher(V, plain, uk)).matches, (await C.fromCipher(V, plain, uk)).reprompt], [[null], 0]);
     assert.equal(C.RULES, true);
 });
+
+// Old fault found reading #293 (12-31): only a login's or a note's own fields went into the cipher, so an edit here of an
+// identity or an SSH key Bitwarden's apps made wrote it back empty. One that does not open is partial, never saved over.
+test('an identity and an SSH key keep their own fields through an edit; one that does not open is partial', async () => {
+    const uk = V.makeUserKey();
+    const identity = { title: 'Dr', firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.org', passportNumber: 'X123', ssn: null };
+    const c = await C.toCipher(V, 'identity', { name: 'Me', identity }, uk);
+    assert.deepEqual([c.type, c.login, c.secureNote], [4, undefined, undefined]);
+    assert.ok(['title', 'firstName', 'lastName', 'email', 'passportNumber'].every((k) => ENC.test(c.identity[k])) && c.identity.ssn === null, 'every text encrypted, nothing empty');
+    assert.ok(!JSON.stringify(c).includes('X123'), 'nothing in the clear');
+    const back = await C.fromCipher(V, JSON.stringify(c), uk);
+    assert.deepEqual([back.kind, back.identity, back.partial], ['identity', identity, undefined]);
+    const again = await C.fromCipher(V, await C.toCipher(V, back.kind, Object.assign({}, back, { name: 'Renamed' }), uk), uk);
+    assert.deepEqual([again.name, again.identity], ['Renamed', identity]);
+    const sshKey = { privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----', publicKey: 'ssh-ed25519 AAAA', keyFingerprint: 'SHA256:abc' };
+    assert.deepEqual((await C.fromCipher(V, await C.toCipher(V, 'ssh_key', { name: 'Server', sshKey }, uk), uk)).sshKey, sshKey);
+    // A card whose number was sealed under some other key: the record says partial, so vault-app.js never saves over it.
+    const card = await C.toCipher(V, 'card', { name: 'Card', card: { number: '4111' } }, uk);
+    card.card.number = await V.encrypt('4111', V.makeUserKey());
+    const part = await C.fromCipher(V, card, uk);
+    assert.deepEqual([part.name, part.partial, part.card], ['Card', true, undefined]);
+});

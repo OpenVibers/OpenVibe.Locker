@@ -18,6 +18,9 @@
                                       the password where its owner said not to.
      FIELDS                           true: this copy keeps every custom field (record.fields) both ways, Bitwarden's and
                                       the hardware key marks; a copy from before drops them all on an edit.
+     PAYLOADS                         true: this copy keeps a card's, an identity's and an SSH key's own fields (record.card,
+                                      record.identity, record.sshKey, each text opened) both ways; a copy from before wrote
+                                      only a login's or a note's, so an edit of a card Bitwarden's apps made emptied it.
      isCipher(data)                   a v2 item (JSON) rather than a v1 EncString
 */
 (function (root, factory) {
@@ -29,6 +32,8 @@
     // Bitwarden's CipherType numbers.
     var TYPE = { login: 1, note: 2, card: 3, identity: 4, ssh_key: 5 };
     var KIND = { 1: 'login', 2: 'note', 3: 'card', 4: 'identity', 5: 'ssh_key' };
+    // The cipher member that holds each other kind's own fields (Bitwarden's card, identity and sshKey; all texts).
+    var PAYLOAD = { card: 'card', identity: 'identity', ssh_key: 'sshKey' };
 
     // Bitwarden's UriMatchStrategy: 0 domain, 1 host, 2 starts with, 3 exact, 4 regular expression, 5 never; null the default.
     function matchOf(m) { return typeof m === 'number' && m % 1 === 0 && m >= 0 && m <= 5 ? m : null; }
@@ -64,6 +69,11 @@
             };
         } else if (kind === 'note') {
             out.secureNote = { type: 0 };
+        } else if (PAYLOAD[kind] && r[PAYLOAD[kind]] && typeof r[PAYLOAD[kind]] === 'object') {
+            // A card, identity or SSH key goes back with its own fields (12-31): only logins and notes did before.
+            var p = r[PAYLOAD[kind]], sealed = {};
+            for (var k of Object.keys(p)) sealed[k] = typeof p[k] === 'string' ? await encOrNull(V, p[k], key) : null;
+            out[PAYLOAD[kind]] = sealed;
         }
         // Custom fields (Bitwarden's, and the hardware key marks in hardware-keys.js) go back as they came: an edit here
         // used to drop every one of them (12-23).
@@ -95,6 +105,16 @@
             var list = Array.isArray(c.login.uris) ? c.login.uris : [];
             for (var i = 0; i < list.length; i++) if (list[i] && list[i].uri) { r.uris.push(await V.decryptText(list[i].uri, key)); r.matches.push(matchOf(list[i].match)); }
         }
+        // A card's, identity's or SSH key's own fields are read so an edit can write them back. One that does not open
+        // leaves the record partial, as custom fields do: never saved over what it could not read.
+        var own = PAYLOAD[r.kind], pc = own && c[own];
+        if (pc && typeof pc === 'object') {
+            try {
+                var opened = {};
+                for (var k of Object.keys(pc)) opened[k] = typeof pc[k] === 'string' && pc[k] ? await V.decryptText(pc[k], key) : null;
+                r[own] = opened;
+            } catch (e) { r.partial = true; }
+        }
         // Custom fields this device cannot open do not hide a login that opens (before 12-23 they were not read at all):
         // the record comes back without them, marked partial, and vault-app.js never seals a partial record over the item.
         if (Array.isArray(c.fields)) {
@@ -111,5 +131,5 @@
         return r;
     }
 
-    return { TYPE: TYPE, KIND: KIND, RULES: true, FIELDS: true, isCipher: isCipher, toCipher: toCipher, fromCipher: fromCipher };
+    return { TYPE: TYPE, KIND: KIND, RULES: true, FIELDS: true, PAYLOADS: true, isCipher: isCipher, toCipher: toCipher, fromCipher: fromCipher };
 });
