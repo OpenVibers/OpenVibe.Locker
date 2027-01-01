@@ -469,3 +469,48 @@ test('the page: clearing a mark that another field of the same name would replac
     const back = await C.fromCipher(V, now.data, page.uk);
     assert.deepEqual(back.fields, login.fields, 'both fields kept, the hidden one included');
 });
+
+// Old fault found reading #293 (12-31): toCipher wrote only a login's or a note's own fields, so the web Edit of a card
+// Bitwarden's apps made (its own item key, every field under it) saved it back with no card at all. It now keeps them.
+const ENC = /^2\.[A-Za-z0-9+/]{22}==\|[A-Za-z0-9+/=]{24,}\|[A-Za-z0-9+/]{43}=$/;
+const CARD = { cardholderName: 'Ada Lovelace', brand: 'Visa', number: '4111111111111111', expMonth: '12', expYear: '2030', code: '123' };
+async function cardFromApp(uk) {
+    const itemKey = V.makeUserKey(), card = {};
+    for (const k of Object.keys(CARD)) card[k] = await V.encrypt(CARD[k], itemKey);
+    return JSON.stringify({ v: 2, type: 3, key: await V.encrypt(itemKey, uk), name: await V.encrypt('Travel card', itemKey), notes: null, card });
+}
+async function editCardName(t, page, name) {
+    noScroll(t, page);
+    [...rowOf(page, 'Travel card').querySelectorAll('button')].find((b) => b.textContent === 'Edit').click();
+    await until('the editor', () => page.mount.querySelector('.vault-form input[name="name"]'));
+    const form = page.mount.querySelector('.vault-form');
+    form.querySelector('input[name="name"]').value = name;
+    form.dispatchEvent(new page.Event('submit', { cancelable: true }));
+    return form;
+}
+test('the page: renaming a card Bitwarden\'s apps made keeps its number, expiry and code', async (t) => {
+    const page = await vaultPage(t, { items: [{ type: 'card', data: cardFromApp }] });
+    await page.unlock();
+    await until('the card', () => rowOf(page, 'Travel card'));
+    await editCardName(t, page, 'Work card');
+    await until('saved', () => page.notice.textContent === 'Saved.');
+    await page.settle();
+    const [it] = await page.stored();
+    const c = JSON.parse(it.data);
+    assert.equal(c.type, 3);
+    assert.ok(c.card && Object.values(c.card).every((s) => ENC.test(s)), 'every card field is stored encrypted');
+    assert.ok(!it.data.includes('4111'), 'nothing in the clear');
+    const back = await C.fromCipher(V, it.data, page.uk);
+    assert.deepEqual([back.name, back.card], ['Work card', CARD], 'the card is as Bitwarden\'s app made it');
+});
+test('the page with a vault-cipher.js from before (no PAYLOADS): a card edit saves nothing and asks for a reload', async (t) => {
+    const page = await vaultPage(t, { items: [{ type: 'card', data: cardFromApp }], before(g) { delete g.OVVaultCipher.PAYLOADS; } });
+    await page.unlock();
+    await until('the card', () => rowOf(page, 'Travel card'));
+    const was = (await page.stored())[0];
+    const form = await editCardName(t, page, 'Work card');
+    await until('the save to stop', () => /Reload the page/.test(form.querySelector('.ovl-msg').textContent));
+    await page.settle();
+    const now = (await page.stored())[0];
+    assert.deepEqual([now.data, now.revision], [was.data, was.revision], 'nothing written');
+});
